@@ -1,0 +1,410 @@
+"""Turn the downloaded AEMO extracts into hourly model inputs.
+
+AEMO reports every quantity for 5-minute dispatch intervals, stamped
+at the end of each interval. Intervals are assigned to the hour in
+which they start and averaged, so each hourly value is the mean power
+over that hour (MW, equal to MWh in the hour). Only the regular
+dispatch run is used, not intervention runs.
+
+Each unit is classified as wind, solar, battery, thermal or other from
+AEMO's NEM Registration and Exemption List. Units that left the list
+before it was downloaded (for example batteries registered as a
+separate generator and load before AEMO introduced bidirectional
+units) take the category most common among registered units at the
+same station.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+from batsim.config import DataConfig
+from batsim.data.download import month_starts
+
+logger = logging.getLogger(__name__)
+
+WIND = "wind"
+SOLAR = "solar"
+BATTERY = "battery"
+THERMAL = "thermal"
+OTHER = "other"
+UNCLASSIFIED = "unclassified"
+
+CATEGORY_BY_FUEL = {
+    "Wind": WIND,
+    "Solar": SOLAR,
+    "Battery Storage": BATTERY,
+    "Fossil": THERMAL,
+}
+"""Category of each primary fuel source in the registration list."""
+
+REGISTRATION_SHEET = "PU and Scheduled Loads"
+INTERVAL = pd.Timedelta(minutes=5)
+INTERVALS_PER_HOUR = 12
+REGULAR_RUN = 0
+
+HOURLY_FILE = "hourly_inputs.csv"
+UNITS_FILE = "units.csv"
+COVERAGE_FILE = "coverage.csv"
+
+
+def prepare_inputs(data: DataConfig, project_root: Path) -> None:
+    """Build the hourly input file, unit list and coverage report.
+
+    The coverage report describes every hour of the period; the hourly
+    input file keeps only complete hours.
+
+    Parameters
+    ----------
+    data : DataConfig
+        Region, data period and file locations.
+    project_root : Path
+        Project folder; paths in ``data`` are relative to it.
+    """
+    extracts = project_root / data.raw_folder / "extracts"
+    processed = project_root / data.processed_folder
+    processed.mkdir(parents=True, exist_ok=True)
+    start = pd.Timestamp(data.period_start)
+    end = pd.Timestamp(data.period_end)
+
+    units = classify_units(
+        load_registration(project_root / data.registration_file),
+        pd.read_parquet(extracts / "unit_details.parquet"),
+        data.region,
+    )
+    unclassified = units.loc[units["category"] == UNCLASSIFIED, "DUID"]
+    if len(unclassified):
+        logger.warning("unclassified units: %s", ", ".join(unclassified))
+
+    regional = hourly_region_series(
+        pd.read_parquet(extracts / "region_summary.parquet"),
+        pd.read_parquet(extracts / "prices.parquet"),
+        data.region,
+        data.neighbour_region,
+    )
+    unit_intervals = pd.concat(
+        [
+            interval_unit_totals(
+                pd.read_parquet(
+                    extracts / f"unit_dispatch_{month:%Y-%m}.parquet"
+                ),
+                units,
+            )
+            for month in month_starts(start.date(), end.date())
+        ]
+    )
+    # Monthly downloads overlap by the interval ending at midnight.
+    unit_intervals = unit_intervals[
+        ~unit_intervals.index.duplicated(keep="first")
+    ]
+    by_hour = unit_intervals.groupby(hour_start(unit_intervals.index)).mean()
+    hourly = regional.join(by_hour, how="outer")
+    hourly = hourly.loc[(hourly.index >= start) & (hourly.index < end)]
+    hourly.index.name = "hour_start"
+
+    coverage_report(hourly, start, end).to_csv(
+        processed / COVERAGE_FILE, index=False
+    )
+    complete = complete_hours(hourly)
+    logger.info("dropped %d incomplete hours", len(hourly) - len(complete))
+    complete.round(3).to_csv(processed / HOURLY_FILE)
+    units.to_csv(processed / UNITS_FILE, index=False)
+    logger.info("wrote %d hours to %s", len(complete), processed / HOURLY_FILE)
+
+
+def load_registration(path: Path) -> pd.DataFrame:
+    """Read the production units sheet of AEMO's registration list.
+
+    Parameters
+    ----------
+    path : Path
+        The NEM Registration and Exemption List (Excel file).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per unit, with column names stripped of spaces.
+    """
+    registration = pd.read_excel(path, sheet_name=REGISTRATION_SHEET)
+    registration.columns = registration.columns.str.strip()
+    return registration
+
+
+def classify_units(
+    registration: pd.DataFrame, unit_details: pd.DataFrame, region: str
+) -> pd.DataFrame:
+    """Assign each unit in the region a category.
+
+    Parameters
+    ----------
+    registration : pandas.DataFrame
+        Registration list with ``Region``, ``DUID``, ``Fuel Source -
+        Primary`` and ``Maximum storage capacity``.
+    unit_details : pandas.DataFrame
+        AEMO unit details with ``DUID``, ``REGIONID``, ``STATIONID``
+        and ``DISPATCHTYPE``.
+    region : str
+        Region identifier, for example ``"SA1"``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``DUID``, ``STATIONID``, ``DISPATCHTYPE``,
+        ``category``, ``classified_by`` (``"registration"``,
+        ``"station"`` or ``"none"``) and ``storage_mwh``.
+
+    Notes
+    -----
+    Units missing from the registration list take a category from
+    their station. Before batteries were registered as single
+    bidirectional units, each was split into a generator and a load
+    unit; these old units are no longer listed, so any unlisted unit
+    at a station with a registered battery is a battery. Other
+    unlisted units take the most common category at their station,
+    and stay unclassified if there is none or a tie.
+    """
+    details = (
+        unit_details.loc[unit_details["REGIONID"] == region]
+        .sort_values("START_DATE")
+        .drop_duplicates("DUID", keep="last")[
+            ["DUID", "STATIONID", "DISPATCHTYPE"]
+        ]
+        .astype(str)
+    )
+    registered = registration.loc[registration["Region"] == region].copy()
+    registered["DUID"] = registered["DUID"].astype(str)
+    registered["category"] = (
+        registered["Fuel Source - Primary"].map(CATEGORY_BY_FUEL).fillna(OTHER)
+    )
+    registered["storage_mwh"] = pd.to_numeric(
+        registered["Maximum storage capacity"], errors="coerce"
+    )
+    units = details.merge(
+        registered[["DUID", "category", "storage_mwh"]], on="DUID", how="left"
+    )
+    units["classified_by"] = (
+        units["category"].notna().map({True: "registration", False: "none"})
+    )
+
+    listed = units.dropna(subset=["category"])
+    station_category = listed.groupby("STATIONID")["category"].agg(
+        _most_common
+    )
+    battery_stations = listed.loc[
+        listed["category"] == BATTERY, "STATIONID"
+    ].unique()
+    station_category.loc[battery_stations] = BATTERY
+    missing = units["category"].isna()
+    from_station = units.loc[missing, "STATIONID"].map(station_category)
+    units.loc[missing, "category"] = from_station
+    units.loc[missing & from_station.notna(), "classified_by"] = "station"
+    units["category"] = units["category"].fillna(UNCLASSIFIED)
+    return units.sort_values("DUID").reset_index(drop=True)
+
+
+def hourly_region_series(
+    region_summary: pd.DataFrame,
+    prices: pd.DataFrame,
+    region: str,
+    neighbour: str,
+) -> pd.DataFrame:
+    """Average the regional quantities and prices to hours.
+
+    Parameters
+    ----------
+    region_summary : pandas.DataFrame
+        AEMO regional summary (``DISPATCHREGIONSUM``).
+    prices : pandas.DataFrame
+        AEMO regional prices (``DISPATCHPRICE``).
+    region, neighbour : str
+        Simulated region and its neighbour.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by hour start, with ``demand_mw``,
+        ``net_interchange_mw`` (AEMO's net interconnector flow from
+        the region), ``semi_scheduled_available_mw``,
+        ``semi_scheduled_dispatch_mw``, ``price_aud_per_mwh``,
+        ``neighbour_price_aud_per_mwh`` and ``intervals`` (number of
+        5-minute intervals found in the hour).
+    """
+    summary = _regular_run(region_summary)
+    summary = summary.loc[summary["REGIONID"] == region]
+    regional = _hourly_mean(
+        summary,
+        {
+            "TOTALDEMAND": "demand_mw",
+            "NETINTERCHANGE": "net_interchange_mw",
+            "UIGF": "semi_scheduled_available_mw",
+            "SEMISCHEDULE_CLEAREDMW": "semi_scheduled_dispatch_mw",
+        },
+    )
+    intervals = (
+        summary.groupby(hour_start(summary["SETTLEMENTDATE"])).size()
+    ).rename("intervals")
+    price = _regular_run(prices)
+    own = _hourly_mean(
+        price.loc[price["REGIONID"] == region], {"RRP": "price_aud_per_mwh"}
+    )
+    other = _hourly_mean(
+        price.loc[price["REGIONID"] == neighbour],
+        {"RRP": "neighbour_price_aud_per_mwh"},
+    )
+    return regional.join([own, other, intervals], how="outer")
+
+
+def interval_unit_totals(
+    unit_dispatch: pd.DataFrame, units: pd.DataFrame
+) -> pd.DataFrame:
+    """Sum unit availability and dispatch by category per interval.
+
+    Battery charging is recorded as negative dispatch of a
+    bidirectional unit, or as positive dispatch of a battery's load
+    unit; discharging as positive dispatch of a bidirectional or
+    generator unit.
+
+    Parameters
+    ----------
+    unit_dispatch : pandas.DataFrame
+        AEMO unit dispatch (``DISPATCHLOAD``) for the region's units.
+    units : pandas.DataFrame
+        Output of ``classify_units``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by interval end (``SETTLEMENTDATE``), with
+        ``wind_available_mw``, ``wind_dispatch_mw``,
+        ``solar_available_mw``, ``solar_dispatch_mw``,
+        ``thermal_dispatch_mw``, ``battery_charge_mw`` and
+        ``battery_discharge_mw``.
+    """
+    dispatch = _regular_run(unit_dispatch).merge(
+        units[["DUID", "category", "DISPATCHTYPE"]], on="DUID", how="left"
+    )
+    cleared = pd.to_numeric(dispatch["TOTALCLEARED"], errors="coerce")
+    cleared = cleared.fillna(0.0)
+    is_load = dispatch["DISPATCHTYPE"] == "LOAD"
+    battery = dispatch["category"] == BATTERY
+    charge = cleared.clip(lower=0).where(is_load, -cleared.clip(upper=0))
+    discharge = cleared.clip(lower=0).where(~is_load, 0.0)
+    columns = {
+        "wind_available_mw": _where(dispatch, WIND, "AVAILABILITY"),
+        "wind_dispatch_mw": _where(dispatch, WIND, "TOTALCLEARED"),
+        "solar_available_mw": _where(dispatch, SOLAR, "AVAILABILITY"),
+        "solar_dispatch_mw": _where(dispatch, SOLAR, "TOTALCLEARED"),
+        "thermal_dispatch_mw": _where(dispatch, THERMAL, "TOTALCLEARED"),
+        "battery_charge_mw": charge.where(battery, 0.0),
+        "battery_discharge_mw": discharge.where(battery, 0.0),
+    }
+    totals = (
+        pd.DataFrame(columns)
+        .assign(SETTLEMENTDATE=pd.to_datetime(dispatch["SETTLEMENTDATE"]))
+        .groupby("SETTLEMENTDATE")
+        .sum()
+    )
+    return totals
+
+
+def coverage_report(
+    hourly: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp
+) -> pd.DataFrame:
+    """Report, per month, how complete the hourly data are.
+
+    Parameters
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs, indexed by hour start, with an ``intervals``
+        column.
+    start, end : pandas.Timestamp
+        Data period, end exclusive.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per month: expected hours, hours present, hours with
+        all 12 intervals, and the share of hours missing each column.
+    """
+    expected = pd.date_range(start, end, freq="h", inclusive="left")
+    full = hourly.reindex(expected)
+    month = expected.to_period("M")
+    report = pd.DataFrame(
+        {
+            "expected_hours": full.groupby(month).size(),
+            "complete_hours": (
+                full["intervals"].eq(INTERVALS_PER_HOUR).groupby(month).sum()
+            ),
+        }
+    )
+    missing = full.drop(columns="intervals").isna().groupby(month).mean()
+    report = report.join(missing.add_prefix("missing_share_"))
+    report.index = report.index.astype(str)
+    return report.rename_axis("month").reset_index()
+
+
+def complete_hours(hourly: pd.DataFrame) -> pd.DataFrame:
+    """Keep the hours with every value and all 12 intervals.
+
+    Parameters
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs with an ``intervals`` column.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The rows of ``hourly`` with no missing values and
+        ``intervals`` equal to 12.
+    """
+    full = hourly.notna().all(axis=1) & (
+        hourly["intervals"] == INTERVALS_PER_HOUR
+    )
+    return hourly.loc[full]
+
+
+def hour_start(settlement: pd.Series | pd.Index) -> pd.DatetimeIndex:
+    """Return the start of the hour in which each interval begins.
+
+    AEMO stamps each 5-minute interval at its end, so the interval
+    ending at 01:00 belongs to the hour starting at 00:00.
+    """
+    return pd.DatetimeIndex(pd.to_datetime(settlement) - INTERVAL).floor("h")
+
+
+def _regular_run(frame: pd.DataFrame) -> pd.DataFrame:
+    """Keep the regular dispatch run and drop duplicated records."""
+    if "INTERVENTION" in frame:
+        frame = frame.loc[pd.to_numeric(frame["INTERVENTION"]) == REGULAR_RUN]
+    keys = [
+        column
+        for column in ("SETTLEMENTDATE", "REGIONID", "DUID")
+        if column in frame
+    ]
+    return frame.drop_duplicates(subset=keys)
+
+
+def _hourly_mean(frame: pd.DataFrame, columns: dict[str, str]) -> pd.DataFrame:
+    """Average the given columns to hours and rename them."""
+    values = frame[list(columns)].apply(pd.to_numeric, errors="coerce")
+    hourly: pd.DataFrame = values.groupby(
+        hour_start(frame["SETTLEMENTDATE"])
+    ).mean()
+    return hourly.rename(columns=columns)
+
+
+def _where(dispatch: pd.DataFrame, category: str, column: str) -> pd.Series:
+    """Return ``column`` for units of ``category`` and zero otherwise."""
+    values = pd.to_numeric(dispatch[column], errors="coerce").fillna(0.0)
+    return values.where(dispatch["category"] == category, 0.0)
+
+
+def _most_common(categories: pd.Series) -> str | None:
+    """Return the most common category, or None if there is a tie."""
+    counts = categories.value_counts()
+    if len(counts) > 1 and counts.iloc[0] == counts.iloc[1]:
+        return None
+    return str(counts.index[0])

@@ -74,6 +74,30 @@ thermal_blocks:
     base_cost_aud_per_mwh: 300.0
     slope_aud_per_mwh: 200.0
 
+data:
+  # Historical market data from AEMO, used to calibrate the model and
+  # as resampled inputs. Offer data are missing from March 2021 to
+  # July 2024 (NEMOSIS documentation, UNSW CEEM,
+  # https://www.github.com/UNSW-CEEM/NEMOSIS), so the period starts
+  # after that gap. The first year calibrates the model; the second
+  # validates it.
+  region: SA1
+  neighbour_region: VIC1
+  period_start: "2024-08-01"  # inclusive
+  calibration_end: "2025-08-01"  # exclusive; validation starts here
+  period_end: "2026-08-01"  # exclusive
+  # Offer data are very large, so they are downloaded for the middle
+  # month of each season of the calibration year (spring, summer,
+  # autumn, winter), plus one validation month in summer.
+  offer_sample_months: ["2024-10", "2025-01", "2025-04", "2025-07"]
+  offer_check_month: "2026-01"
+  raw_folder: data/raw
+  processed_folder: data/processed
+  # AEMO's NEM Registration and Exemption List, which gives each unit's
+  # fuel type. AEMO's website blocks scripted downloads, so this file
+  # is downloaded once by hand (see README).
+  registration_file: data/raw/NEM-Registration-and-Exemption-List.xlsx
+
 synthetic_inputs:
   # Synthetic hourly demand, wind and solar, used to develop and test
   # the simulation before historical data are used. Illustrative

@@ -160,6 +160,49 @@ class ThermalBlock:
 
 
 @dataclasses.dataclass(frozen=True)
+class DataConfig:
+    """Historical data used for calibration and as resampled inputs.
+
+    Attributes
+    ----------
+    region : str
+        NEM region that is simulated, for example ``"SA1"``.
+    neighbour_region : str
+        Region connected to it by interconnectors.
+    period_start : str
+        First day of the data period, ISO date, inclusive.
+    calibration_end : str
+        First day after the calibration year, ISO date. Data from here
+        to ``period_end`` are used for validation.
+    period_end : str
+        First day after the data period, ISO date, exclusive.
+    offer_sample_months : tuple of str
+        Months (``YYYY-MM``) for which offer data are downloaded for
+        calibration.
+    offer_check_month : str
+        Month (``YYYY-MM``) of offer data used to check the
+        calibration.
+    raw_folder, processed_folder : str
+        Folders, relative to the project root, for downloaded and for
+        processed data.
+    registration_file : str
+        AEMO's NEM Registration and Exemption List, relative to the
+        project root.
+    """
+
+    region: str
+    neighbour_region: str
+    period_start: str
+    calibration_end: str
+    period_end: str
+    offer_sample_months: tuple[str, ...]
+    offer_check_month: str
+    raw_folder: str
+    processed_folder: str
+    registration_file: str
+
+
+@dataclasses.dataclass(frozen=True)
 class DemandProfile:
     """Parameters of synthetic hourly demand.
 
@@ -409,6 +452,8 @@ class SimConfig:
         Time settings.
     market : MarketConfig
         Price limits.
+    data : DataConfig
+        Historical data used for calibration and as inputs.
     synthetic_inputs : SyntheticInputsConfig
         Synthetic demand, wind and solar series.
     thermal_offer_steps : int
@@ -429,6 +474,7 @@ class SimConfig:
 
     simulation: SimulationConfig
     market: MarketConfig
+    data: DataConfig
     synthetic_inputs: SyntheticInputsConfig
     thermal_offer_steps: int
     thermal_blocks: tuple[ThermalBlock, ...]
@@ -471,6 +517,7 @@ class SimConfig:
             0.0 <= self.renewables.floor_share <= 1.0,
             "renewables.floor_share must be between 0 and 1",
         )
+        self._check_data()
         self._check_synthetic_inputs()
         _require(
             self.thermal_offer_steps >= 1,
@@ -525,6 +572,29 @@ class SimConfig:
             0.0 < self.estimators.confidence_level < 1.0,
             "confidence_level must be between 0 and 1",
         )
+
+    def _check_data(self) -> None:
+        """Reject an inconsistent data period."""
+        data = self.data
+        dates = (data.period_start, data.calibration_end, data.period_end)
+        _require(
+            all(_is_iso_date(value) for value in dates),
+            "data period dates must be ISO dates",
+        )
+        start, middle, end = (datetime.date.fromisoformat(d) for d in dates)
+        _require(
+            start < middle < end,
+            "need period_start < calibration_end < period_end",
+        )
+        for month in (*data.offer_sample_months, data.offer_check_month):
+            _require(
+                _is_iso_date(f"{month}-01"),
+                f"offer month {month!r} must be in YYYY-MM format",
+            )
+            _require(
+                start <= datetime.date.fromisoformat(f"{month}-01") < end,
+                f"offer month {month} lies outside the data period",
+            )
 
     def _check_synthetic_inputs(self) -> None:
         """Reject impossible synthetic input parameters."""

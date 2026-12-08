@@ -1,0 +1,189 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from batsim.data.prepare import (
+    BATTERY,
+    SOLAR,
+    THERMAL,
+    UNCLASSIFIED,
+    WIND,
+    classify_units,
+    complete_hours,
+    coverage_report,
+    hour_start,
+    hourly_region_series,
+    interval_unit_totals,
+)
+
+
+def _intervals(first_end: str, n: int) -> pd.DatetimeIndex:
+    return pd.date_range(first_end, periods=n, freq="5min")
+
+
+def test_interval_ending_on_the_hour_belongs_to_previous_hour() -> None:
+    ends = pd.Series(pd.to_datetime(["2025-01-01 00:05", "2025-01-01 01:00"]))
+    starts = hour_start(ends)
+    assert list(starts) == [pd.Timestamp("2025-01-01 00:00")] * 2
+
+
+@pytest.fixture
+def registration() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Region": ["SA1"] * 6 + ["VIC1"],
+            "DUID": ["HPR1", "WF1", "GT1", "GT2", "HYB1", "HYS1", "X"],
+            "Fuel Source - Primary": [
+                "Battery Storage",
+                "Wind",
+                "Fossil",
+                "Fossil",
+                "Battery Storage",
+                "Solar",
+                "Wind",
+            ],
+            "Maximum storage capacity": [194.0, None, None, None, 41.0]
+            + [None, None],
+        }
+    )
+
+
+@pytest.fixture
+def unit_details() -> pd.DataFrame:
+    rows = [
+        ("HPR1", "HORNSDPR", "BIDIRECTIONAL"),
+        ("HPRG1", "HORNSDPR", "GENERATOR"),
+        ("HPRL1", "HORNSDPR", "LOAD"),
+        ("WF1", "WINDY", "GENERATOR"),
+        ("GT1", "MIXED", "GENERATOR"),
+        ("BAT9", "MIXED2", "BIDIRECTIONAL"),
+        ("OLD9", "MIXED2", "GENERATOR"),
+        ("GT2", "MIXED2", "GENERATOR"),
+        ("DR1", "DEMANDRESP", "LOAD"),
+        ("HYB1", "HYBRID", "BIDIRECTIONAL"),
+        ("HYS1", "HYBRID", "GENERATOR"),
+        ("HYBG1", "HYBRID", "GENERATOR"),
+        ("HYBL1", "HYBRID", "LOAD"),
+    ]
+    frame = pd.DataFrame(rows, columns=["DUID", "STATIONID", "DISPATCHTYPE"])
+    frame["REGIONID"] = "SA1"
+    frame["START_DATE"] = pd.Timestamp("2024-08-01")
+    return frame
+
+
+def test_units_classified_by_registration_then_station(
+    registration: pd.DataFrame, unit_details: pd.DataFrame
+) -> None:
+    units = classify_units(registration, unit_details, "SA1").set_index("DUID")
+    assert units.loc["HPR1", "category"] == BATTERY
+    assert units.loc["HPR1", "storage_mwh"] == 194.0
+    assert units.loc["WF1", "category"] == WIND
+    # Old split battery units take the category of their station.
+    assert units.loc["HPRL1", "category"] == BATTERY
+    assert units.loc["HPRL1", "classified_by"] == "station"
+    # No registered unit at the station: left unclassified.
+    assert units.loc["DR1", "category"] == UNCLASSIFIED
+    assert units.loc["GT2", "category"] == THERMAL
+    # Old battery units at a station with a battery and a solar farm.
+    assert units.loc["HYBG1", "category"] == BATTERY
+    assert units.loc["HYBL1", "category"] == BATTERY
+    assert units.loc["HYS1", "category"] == SOLAR
+
+
+def test_battery_charge_and_discharge_signs(
+    registration: pd.DataFrame, unit_details: pd.DataFrame
+) -> None:
+    units = classify_units(registration, unit_details, "SA1")
+    end = pd.Timestamp("2025-01-01 00:05")
+    dispatch = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": [end] * 4,
+            "DUID": ["HPR1", "HPRL1", "HPRG1", "WF1"],
+            "INTERVENTION": [0, 0, 0, 0],
+            "TOTALCLEARED": [-50.0, 20.0, 30.0, 80.0],
+            "AVAILABILITY": [0.0, 0.0, 0.0, 100.0],
+        }
+    )
+    totals = interval_unit_totals(dispatch, units).loc[end]
+    # Bidirectional unit at -50 MW and load unit at 20 MW are charging.
+    assert totals["battery_charge_mw"] == pytest.approx(70.0)
+    assert totals["battery_discharge_mw"] == pytest.approx(30.0)
+    assert totals["wind_dispatch_mw"] == pytest.approx(80.0)
+    assert totals["wind_available_mw"] == pytest.approx(100.0)
+
+
+def test_intervention_runs_are_ignored(
+    registration: pd.DataFrame, unit_details: pd.DataFrame
+) -> None:
+    units = classify_units(registration, unit_details, "SA1")
+    end = pd.Timestamp("2025-01-01 00:05")
+    dispatch = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": [end, end],
+            "DUID": ["WF1", "WF1"],
+            "INTERVENTION": [0, 1],
+            "TOTALCLEARED": [80.0, 10.0],
+            "AVAILABILITY": [100.0, 100.0],
+        }
+    )
+    totals = interval_unit_totals(dispatch, units).loc[end]
+    assert totals["wind_dispatch_mw"] == pytest.approx(80.0)
+
+
+def test_region_series_averaged_to_hours() -> None:
+    ends = _intervals("2025-01-01 00:05", 24)
+    summary = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": ends,
+            "REGIONID": "SA1",
+            "INTERVENTION": 0,
+            "TOTALDEMAND": np.r_[np.full(12, 1000.0), np.full(12, 1200.0)],
+            "NETINTERCHANGE": 0.0,
+            "UIGF": 500.0,
+            "SEMISCHEDULE_CLEAREDMW": 450.0,
+        }
+    )
+    prices = pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "SETTLEMENTDATE": ends,
+                    "REGIONID": region,
+                    "INTERVENTION": 0,
+                    "RRP": price,
+                }
+            )
+            for region, price in (("SA1", 50.0), ("VIC1", 40.0))
+        ]
+    )
+    hourly = hourly_region_series(summary, prices, "SA1", "VIC1")
+    assert list(hourly["demand_mw"]) == [1000.0, 1200.0]
+    assert list(hourly["intervals"]) == [12, 12]
+    assert list(hourly["neighbour_price_aud_per_mwh"]) == [40.0, 40.0]
+
+
+def test_coverage_report_flags_missing_hours() -> None:
+    hours = pd.date_range("2025-01-01", periods=48, freq="h")
+    hourly = pd.DataFrame(
+        {"demand_mw": 1000.0, "intervals": 12}, index=hours
+    ).drop(hours[5])
+    report = coverage_report(
+        hourly, pd.Timestamp("2025-01-01"), pd.Timestamp("2025-01-03")
+    )
+    row = report.iloc[0]
+    assert row["expected_hours"] == 48
+    assert row["complete_hours"] == 47
+    assert row["missing_share_demand_mw"] == pytest.approx(1 / 48)
+
+
+def test_incomplete_hours_are_dropped() -> None:
+    hours = pd.date_range("2025-01-01", periods=3, freq="h")
+    hourly = pd.DataFrame(
+        {
+            "demand_mw": [1000.0, 1000.0, 1000.0],
+            "wind_dispatch_mw": [50.0, np.nan, 50.0],
+            "intervals": [12, 12, 11],
+        },
+        index=hours,
+    )
+    assert list(complete_hours(hourly).index) == [hours[0]]

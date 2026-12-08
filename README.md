@@ -24,6 +24,55 @@ uv run mypy src       # type check
 Optional: `uv run pre-commit install` runs ruff and mypy before each
 commit. Exact package versions are pinned in `uv.lock`.
 
+## Data
+
+Market data are published by the Australian Energy Market Operator
+(AEMO) and used under its copyright permissions, which allow use for
+any purpose with attribution
+(https://aemo.com.au/privacy-and-legal-notices/copyright-permissions).
+They are downloaded with NEMOSIS (UNSW Collaboration on Energy and
+Environmental Markets, https://www.github.com/UNSW-CEEM/NEMOSIS).
+
+The processed hourly inputs are committed in `data/processed/`, so
+the tests and the study run without downloading anything:
+
+| File | Contents |
+| --- | --- |
+| `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price |
+| `units.csv` | Each South Australian unit, its category (wind, solar, battery, thermal, other) and how it was classified |
+| `coverage.csv` | Per month, the hours expected, the hours with all 12 five-minute intervals, and the share of hours missing for each series |
+
+Only complete hours are kept in `hourly_inputs.csv`. AEMO's unit-level
+dispatch archive for September 2025, as downloaded, ends at 04:00 on
+30 September, so the remaining 20 hours of that day are dropped.
+`coverage.csv` records the gap.
+
+Downloading is only needed to rebuild the data from scratch:
+
+1. Download AEMO's NEM Registration and Exemption List in a browser
+   (AEMO's website blocks scripted downloads) from
+   https://www.aemo.com.au/-/media/Files/Electricity/NEM/Participant_Information/NEM-Registration-and-Exemption-List.xls
+   and save it as `data/raw/NEM-Registration-and-Exemption-List.xlsx`.
+   It is linked from AEMO's registration page,
+   https://aemo.com.au/en/energy-systems/electricity/national-electricity-market-nem/participate-in-the-market/registration.
+2. Download the market data:
+
+   ```bash
+   uv sync --group data
+   uv run python scripts/download_data.py
+   ```
+
+3. Rebuild the processed files from the extracts:
+
+   ```bash
+   uv run python scripts/prepare_inputs.py
+   ```
+
+Step 2 downloads several gigabytes into `data/raw/` (not under version
+control) and can take hours. It can be interrupted and restarted;
+tables already saved are skipped. Once the extracts are saved, the
+NEMOSIS cache in `data/raw/nemosis/` can be deleted to free space.
+
 ## Running the study
 
 ```bash
