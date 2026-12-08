@@ -9,10 +9,13 @@ impossible values raise a ``ConfigError``.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import typing
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import numpy.typing as npt
 import yaml
 
 
@@ -33,19 +36,96 @@ class SimulationConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class PriceCapPeriod:
+    """Market price cap that applies from a given date onwards.
+
+    Attributes
+    ----------
+    valid_from : str
+        First day on which the cap applies, ISO format (YYYY-MM-DD).
+    price_cap_aud_per_mwh : float
+        Market price cap, AUD/MWh.
+    """
+
+    valid_from: str
+    price_cap_aud_per_mwh: float
+
+    @property
+    def valid_from_date(self) -> datetime.date:
+        """First day on which the cap applies, as a date."""
+        return datetime.date.fromisoformat(self.valid_from)
+
+
+@dataclasses.dataclass(frozen=True)
 class MarketConfig:
     """Price limits of the energy market.
 
     Attributes
     ----------
-    price_cap_aud_per_mwh : float
-        Market price cap, AUD/MWh.
     price_floor_aud_per_mwh : float
         Market price floor, AUD/MWh.
+    price_caps : tuple of PriceCapPeriod
+        Market price caps in chronological order. Each applies until
+        the next one starts.
     """
 
-    price_cap_aud_per_mwh: float
     price_floor_aud_per_mwh: float
+    price_caps: tuple[PriceCapPeriod, ...]
+
+    def price_cap_at(self, timestamp: datetime.datetime) -> float:
+        """Return the market price cap that applies at ``timestamp``.
+
+        Parameters
+        ----------
+        timestamp : datetime.datetime
+            Point in time, NEM time.
+
+        Returns
+        -------
+        float
+            Market price cap, AUD/MWh.
+
+        Raises
+        ------
+        ValueError
+            If ``timestamp`` is earlier than the first cap period.
+        """
+        return float(self.price_cap_series(np.array([timestamp]))[0])
+
+    def price_cap_series(
+        self, timestamps: npt.NDArray[np.datetime64]
+    ) -> npt.NDArray[np.float64]:
+        """Return the market price cap for each timestamp.
+
+        Parameters
+        ----------
+        timestamps : numpy.ndarray of datetime64
+            Points in time, NEM time.
+
+        Returns
+        -------
+        numpy.ndarray of float
+            Market price cap for each timestamp, AUD/MWh.
+
+        Raises
+        ------
+        ValueError
+            If any timestamp is earlier than the first cap period.
+        """
+        starts = np.array(
+            [period.valid_from for period in self.price_caps],
+            dtype="datetime64[s]",
+        )
+        caps = np.array(
+            [period.price_cap_aud_per_mwh for period in self.price_caps]
+        )
+        times = np.asarray(timestamps, dtype="datetime64[s]")
+        index = np.searchsorted(starts, times, side="right") - 1
+        if np.any(index < 0):
+            raise ValueError(
+                f"no price cap defined before {self.price_caps[0].valid_from}"
+            )
+        return caps[index]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -192,12 +272,33 @@ class SimConfig:
 
     def __post_init__(self) -> None:
         """Reject values that would make the simulation meaningless."""
-        _require(
-            self.market.price_floor_aud_per_mwh
-            < self.market.price_cap_aud_per_mwh,
-            "price floor must be below price cap",
-        )
         _require(self.simulation.n_hours > 0, "n_hours must be positive")
+        _require(
+            _is_iso_datetime(self.simulation.start),
+            "simulation.start must be an ISO date and time",
+        )
+        caps = self.market.price_caps
+        _require(len(caps) > 0, "at least one price cap is needed")
+        for period in caps:
+            _require(
+                _is_iso_date(period.valid_from),
+                f"price cap date {period.valid_from!r} is not ISO format",
+            )
+            _require(
+                period.price_cap_aud_per_mwh
+                > self.market.price_floor_aud_per_mwh,
+                f"price cap from {period.valid_from} is below the floor",
+            )
+        starts = [period.valid_from_date for period in caps]
+        _require(
+            all(a < b for a, b in zip(starts, starts[1:], strict=False)),
+            "price caps must be in strictly increasing date order",
+        )
+        _require(
+            datetime.datetime.fromisoformat(self.simulation.start).date()
+            >= starts[0],
+            "simulation starts before the first price cap period",
+        )
         _require(
             0.0 <= self.renewables.floor_share <= 1.0,
             "renewables.floor_share must be between 0 and 1",
@@ -249,6 +350,24 @@ def load_config(path: str | Path) -> SimConfig:
         raw = yaml.safe_load(handle)
     config: SimConfig = _build(SimConfig, raw, "config")
     return config
+
+
+def _is_iso_date(value: str) -> bool:
+    """Return whether ``value`` is a date in ISO format."""
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_iso_datetime(value: str) -> bool:
+    """Return whether ``value`` is a date and time in ISO format."""
+    try:
+        datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _require(condition: bool, message: str) -> None:

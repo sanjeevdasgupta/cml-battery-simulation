@@ -9,16 +9,33 @@ simulation:
   start: "2025-01-01T00:00"  # NEM time (AEST, UTC+10)
 
 market:
-  # Market price cap for 1 July 2025 to 30 June 2026. Source:
-  # Australian Energy Market Commission (2025). Schedule of
-  # reliability settings: 2025-26 financial year. 27 February 2025.
-  # https://aemc.gov.au/sites/default/files/2025-02/Schedule%20of%20reliability%20settings%20-%202025-26%20financial%20year.pdf
-  price_cap_aud_per_mwh: 20300.0
   # Market floor price. Source: Australian Energy Regulator (2025).
   # State of the energy market 2025, Chapter 2: National Electricity
   # Market, section 2.3.1.
   # https://www.aer.gov.au/system/files/2025-08/State%20of%20the%20energy%20market%202025%20-%20Chapter%202%20-%20National%20Electricity%20Market.pdf
   price_floor_aud_per_mwh: -1000.0
+
+  # Market price cap by financial year (1 July to 30 June). Each cap
+  # applies from valid_from until the next entry.
+  price_caps:
+    # 2023-24 and 2024-25. Source: Australian Energy Market Commission.
+    - valid_from: "2023-07-01"
+      price_cap_aud_per_mwh: 16600.0
+    # 2024-25 market price cap now available. Media release.
+    # https://www.aemc.gov.au/news-centre/media-releases/2024-25-market-price-cap-now-available
+    - valid_from: "2024-07-01"
+      price_cap_aud_per_mwh: 17500.0
+    # 2025-26. Source: Australian Energy Market Commission (2025).
+    # Schedule of reliability settings: 2025-26 financial year.
+    # 27 February 2025.
+    # https://aemc.gov.au/sites/default/files/2025-02/Schedule%20of%20reliability%20settings%20-%202025-26%20financial%20year.pdf
+    - valid_from: "2025-07-01"
+      price_cap_aud_per_mwh: 20300.0
+    # 2026-27. Source: Australian Energy Market Commission. AEMC
+    # updates market price cap for 2026-27. Media release.
+    # https://www.aemc.gov.au/news-centre/media-releases/aemc-updates-market-price-cap-2026-27
+    - valid_from: "2026-07-01"
+      price_cap_aud_per_mwh: 23200.0
 
 thermal_blocks:
   # Aggregated thermal fleet. The marginal cost of a block rises

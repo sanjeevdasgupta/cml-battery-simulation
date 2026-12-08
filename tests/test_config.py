@@ -1,5 +1,7 @@
+import datetime
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -22,7 +24,7 @@ def test_base_config_loads() -> None:
     config = load_config(BASE)
     assert isinstance(config, SimConfig)
     assert len(config.thermal_blocks) == 5
-    assert config.market.price_cap_aud_per_mwh == 20300.0
+    assert len(config.market.price_caps) == 4
 
 
 def test_config_is_frozen() -> None:
@@ -45,11 +47,56 @@ def test_missing_key_rejected(tmp_path: Path) -> None:
         load_config(_write(tmp_path, raw))
 
 
-def test_invalid_value_rejected(tmp_path: Path) -> None:
+def test_cap_below_floor_rejected(tmp_path: Path) -> None:
     raw = _base_raw()
     raw["market"]["price_floor_aud_per_mwh"] = 30000.0
-    with pytest.raises(ConfigError, match="floor"):
+    with pytest.raises(ConfigError, match="below the floor"):
         load_config(_write(tmp_path, raw))
+
+
+def test_unsorted_caps_rejected(tmp_path: Path) -> None:
+    raw = _base_raw()
+    raw["market"]["price_caps"].reverse()
+    with pytest.raises(ConfigError, match="increasing date order"):
+        load_config(_write(tmp_path, raw))
+
+
+def test_start_before_first_cap_rejected(tmp_path: Path) -> None:
+    raw = _base_raw()
+    raw["simulation"]["start"] = "2020-01-01T00:00"
+    with pytest.raises(ConfigError, match="before the first price cap"):
+        load_config(_write(tmp_path, raw))
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected_cap"),
+    [
+        ("2023-07-01T00:00", 16600.0),
+        ("2025-01-15T12:00", 17500.0),
+        ("2025-06-30T23:00", 17500.0),
+        ("2025-07-01T00:00", 20300.0),
+        ("2026-12-08T09:00", 23200.0),
+    ],
+)
+def test_price_cap_by_financial_year(
+    timestamp: str, expected_cap: float
+) -> None:
+    market = load_config(BASE).market
+    moment = datetime.datetime.fromisoformat(timestamp)
+    assert market.price_cap_at(moment) == expected_cap
+
+
+def test_price_cap_series_matches_scalar() -> None:
+    market = load_config(BASE).market
+    hours = np.arange("2025-06-30T22", "2025-07-01T02", dtype="datetime64[h]")
+    caps = market.price_cap_series(hours)
+    np.testing.assert_array_equal(caps, [17500.0, 17500.0, 20300.0, 20300.0])
+
+
+def test_price_cap_before_first_period_raises() -> None:
+    market = load_config(BASE).market
+    with pytest.raises(ValueError, match="no price cap"):
+        market.price_cap_at(datetime.datetime(2020, 1, 1))
 
 
 def test_battery_derived_quantities() -> None:
