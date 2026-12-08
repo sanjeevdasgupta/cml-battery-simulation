@@ -8,10 +8,8 @@ dispatch run is used, not intervention runs.
 
 Each unit is classified as wind, solar, battery, thermal or other from
 AEMO's NEM Registration and Exemption List. Units that left the list
-before it was downloaded (for example batteries registered as a
-separate generator and load before AEMO introduced bidirectional
-units) take the category most common among registered units at the
-same station.
+before it was downloaded take a category from their station (see
+:func:`classify_units`).
 """
 
 from __future__ import annotations
@@ -113,6 +111,41 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
     complete.round(3).to_csv(processed / HOURLY_FILE)
     units.to_csv(processed / UNITS_FILE, index=False)
     logger.info("wrote %d hours to %s", len(complete), processed / HOURLY_FILE)
+
+
+def hourly_inputs_path(data: DataConfig, project_root: Path) -> Path:
+    """Return the path of the processed hourly inputs.
+
+    Parameters
+    ----------
+    data : DataConfig
+        File locations.
+    project_root : Path
+        Project folder; paths in ``data`` are relative to it.
+    """
+    return project_root / data.processed_folder / HOURLY_FILE
+
+
+def read_hourly_inputs(data: DataConfig, project_root: Path) -> pd.DataFrame:
+    """Read the processed hourly inputs.
+
+    Parameters
+    ----------
+    data : DataConfig
+        File locations.
+    project_root : Path
+        Project folder; paths in ``data`` are relative to it.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Hourly inputs indexed by hour start.
+    """
+    return pd.read_csv(
+        hourly_inputs_path(data, project_root),
+        index_col="hour_start",
+        parse_dates=True,
+    )
 
 
 def load_registration(path: Path) -> pd.DataFrame:

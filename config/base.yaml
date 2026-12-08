@@ -39,40 +39,26 @@ market:
 
 # Number of equal-sized price steps into which each thermal block's
 # rising marginal cost is divided when it is offered to the market.
-thermal_offer_steps: 10
-
-thermal_blocks:
-  # Aggregated thermal fleet. The marginal cost of a block rises
-  # linearly from base_cost to base_cost + slope over its capacity.
-  # min_output_mw must keep running for system security: it runs
-  # whatever the price and does not set the price. The rest of the
-  # block is offered at marginal cost.
-  # Illustrative values.
-  - name: must_run
-    capacity_mw: 200.0
-    min_output_mw: 100.0
-    base_cost_aud_per_mwh: 40.0
-    slope_aud_per_mwh: 5.0
-  - name: ccgt
-    capacity_mw: 400.0
-    min_output_mw: 0.0
-    base_cost_aud_per_mwh: 70.0
-    slope_aud_per_mwh: 20.0
-  - name: ocgt_1
-    capacity_mw: 300.0
-    min_output_mw: 0.0
-    base_cost_aud_per_mwh: 110.0
-    slope_aud_per_mwh: 40.0
-  - name: ocgt_2
-    capacity_mw: 400.0
-    min_output_mw: 0.0
-    base_cost_aud_per_mwh: 160.0
-    slope_aud_per_mwh: 80.0
-  - name: liquid_fuel
-    capacity_mw: 400.0
-    min_output_mw: 0.0
-    base_cost_aud_per_mwh: 300.0
-    slope_aud_per_mwh: 200.0
+thermal_supply:
+  # The thermal offer stack follows the price curve of thermal net
+  # load fitted to the calibration year (see
+  # batsim.calibration.supply_curve), one block per segment above the
+  # must-run output. Above the highest observed load the curve keeps
+  # its last slope up to the thermal capacity.
+  curve_form: piecewise_linear
+  curve_segments: 10
+  # Must-run output: the 1st percentile of observed thermal output.
+  # It runs whatever the price because AEMO "presently dispatches a
+  # minimum of two large synchronous generators or its electrical
+  # equivalent in South Australia" (AEMO (2025), Reduction of Minimum
+  # Synchronous Generators in South Australia, v1.1, p. 4,
+  # https://www.aemo.com.au/-/media/files/electricity/nem/security_and_reliability/congestion-information/related-resources/reduction-of-minimum-synchronous-generators-in-south-australia.pdf).
+  must_run_quantile: 0.01
+  # Sum of "Reg Cap generation (MW)" of South Australian thermal
+  # units in AEMO's NEM Registration and Exemption List (downloaded
+  # 8 December 2026).
+  capacity_mw: 2854.0
+  offer_steps: 10
 
 data:
   # Historical market data from AEMO, used to calibrate the model and

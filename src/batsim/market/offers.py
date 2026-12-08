@@ -14,7 +14,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from batsim.config import RenewableConfig, ThermalBlock
+from batsim.config import RenewableConfig
 from batsim.types import FloatArray, StrArray
 
 WIND = "wind"
@@ -85,21 +85,48 @@ def combine(stacks: Sequence[PriceSteps]) -> PriceSteps:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class ThermalBlock:
+    """A block of thermal capacity offered along a rising price line.
+
+    Attributes
+    ----------
+    name : str
+        Identifier of the block.
+    capacity_mw : float
+        Capacity offered, MW.
+    price_start_aud_per_mwh : float
+        Offer price of the block's first MW, AUD/MWh.
+    price_end_aud_per_mwh : float
+        Offer price of the block's last MW, AUD/MWh.
+    """
+
+    name: str
+    capacity_mw: float
+    price_start_aud_per_mwh: float
+    price_end_aud_per_mwh: float
+
+    def __post_init__(self) -> None:
+        """Check that capacity is positive and the price does not fall."""
+        if self.capacity_mw <= 0:
+            raise ValueError(f"{self.name}: capacity must be positive")
+        if self.price_end_aud_per_mwh < self.price_start_aud_per_mwh:
+            raise ValueError(f"{self.name}: offer price must not fall")
+
+
 def thermal_offers(
     blocks: Sequence[ThermalBlock], steps_per_block: int
 ) -> PriceSteps:
-    """Offer the flexible capacity of each thermal block at cost.
+    """Offer each thermal block in equal price steps.
 
-    The capacity above a block's minimum output is divided into
-    ``steps_per_block`` equal steps, each offered at the marginal cost
-    at its midpoint, so the average offer price equals the average
-    marginal cost over that range. Minimum output is not offered: it
-    runs regardless of price (see ``must_run_output_mw``).
+    Each block is divided into ``steps_per_block`` equal steps, each
+    offered at the block's price line at its midpoint, so the average
+    offer price over the block is unchanged.
 
     Parameters
     ----------
     blocks : sequence of ThermalBlock
-        Thermal fleet.
+        Thermal offer stack, excluding must-run output.
     steps_per_block : int
         Number of steps per block, at least 1.
 
@@ -113,34 +140,13 @@ def thermal_offers(
     return combine([_block_offers(block, steps_per_block) for block in blocks])
 
 
-def must_run_output_mw(blocks: Sequence[ThermalBlock]) -> float:
-    """Return the total minimum output of the thermal fleet.
-
-    Parameters
-    ----------
-    blocks : sequence of ThermalBlock
-        Thermal fleet.
-
-    Returns
-    -------
-    float
-        Output that runs regardless of price, MW.
-    """
-    return float(sum(block.min_output_mw for block in blocks))
-
-
 def _block_offers(block: ThermalBlock, steps_per_block: int) -> PriceSteps:
-    """Offers of one block's capacity above its minimum output."""
-    flexible_mw = block.capacity_mw - block.min_output_mw
-    # Output at the middle of each step, as a share of capacity.
+    """Offers of one block in equal steps."""
     step_middles = (np.arange(steps_per_block) + 0.5) / steps_per_block
-    output_share = (
-        block.min_output_mw + step_middles * flexible_mw
-    ) / block.capacity_mw
-    prices = (
-        block.base_cost_aud_per_mwh + block.slope_aud_per_mwh * output_share
+    prices = block.price_start_aud_per_mwh + step_middles * (
+        block.price_end_aud_per_mwh - block.price_start_aud_per_mwh
     )
-    quantities = np.full(steps_per_block, flexible_mw / steps_per_block)
+    quantities = np.full(steps_per_block, block.capacity_mw / steps_per_block)
     owners = np.full(steps_per_block, block.name)
     return PriceSteps(prices, quantities, owners)
 

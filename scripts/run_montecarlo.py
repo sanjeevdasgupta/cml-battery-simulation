@@ -6,12 +6,14 @@ Usage::
 
 Writes three files to the output folder, named with today's date:
 the result of every replication, the performance summary, and the
-run's metadata (configuration hash, seed, package version).
+run's metadata (configuration and data hashes, seed, package version,
+and the calibrated market components).
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import hashlib
 import json
@@ -21,7 +23,9 @@ from pathlib import Path
 import pandas as pd
 
 import batsim
+from batsim.calibration.market import calibrate_market
 from batsim.config import load_config
+from batsim.data.prepare import hourly_inputs_path
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import run_monte_carlo
 
@@ -50,25 +54,35 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     config = load_config(args.config)
-    results = run_monte_carlo(config)
+    market = calibrate_market(config, ROOT)
+    results = run_monte_carlo(config, market)
     summary = summarise(results)
 
     args.out.mkdir(parents=True, exist_ok=True)
     prefix = f"{datetime.date.today().isoformat()}_{args.config.stem}"
     results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
+    data_file = hourly_inputs_path(config.data, ROOT)
     metadata = {
         "config_file": str(args.config),
-        "config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
+        "config_sha256": _sha256(args.config),
+        "data_file": str(data_file.relative_to(ROOT)),
+        "data_sha256": _sha256(data_file),
         "base_seed": config.monte_carlo.base_seed,
         "n_replications": config.monte_carlo.n_replications,
         "package_version": batsim.__version__,
         "run_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "calibrated_market": dataclasses.asdict(market),
     }
     (args.out / f"{prefix}_metadata.json").write_text(
         json.dumps(metadata, indent=2), encoding="utf-8"
     )
     logger.info("\n%s", _readable(summary))
+
+
+def _sha256(path: Path) -> str:
+    """Return the SHA-256 hash of a file's contents."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _readable(summary: pd.DataFrame) -> str:

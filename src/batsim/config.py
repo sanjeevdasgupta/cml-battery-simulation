@@ -18,6 +18,8 @@ import numpy as np
 import numpy.typing as npt
 import yaml
 
+from batsim.calibration.supply_curve import CURVE_FORMS
+
 
 @dataclasses.dataclass(frozen=True)
 class SimulationConfig:
@@ -129,34 +131,32 @@ class MarketConfig:
 
 
 @dataclasses.dataclass(frozen=True)
-class ThermalBlock:
-    """One aggregated block of thermal generation capacity.
-
-    The marginal cost rises linearly with output, from
-    ``base_cost_aud_per_mwh`` at zero output to
-    ``base_cost_aud_per_mwh + slope_aud_per_mwh`` at full capacity.
+class ThermalSupplyConfig:
+    """How the thermal offer stack is calibrated to market data.
 
     Attributes
     ----------
-    name : str
-        Identifier of the block.
+    curve_form : str
+        Form of the price curve fitted to thermal net load:
+        ``"piecewise_linear"``, ``"cubic"`` or ``"quadratic"``.
+    curve_segments : int
+        Number of piecewise-linear segments. The offer stack has a
+        block for each segment above the must-run output, for every
+        form.
+    must_run_quantile : float
+        Quantile of observed thermal output in the calibration year
+        that is taken as must-run output.
     capacity_mw : float
-        Maximum output, MW.
-    min_output_mw : float
-        Output that must keep running regardless of price, for
-        example to keep enough synchronous generation online for
-        system security, MW.
-    base_cost_aud_per_mwh : float
-        Marginal cost at zero output, AUD/MWh.
-    slope_aud_per_mwh : float
-        Increase in marginal cost from zero to full output, AUD/MWh.
+        Total thermal generation capacity, MW.
+    offer_steps : int
+        Number of price steps each block is offered in.
     """
 
-    name: str
+    curve_form: str
+    curve_segments: int
+    must_run_quantile: float
     capacity_mw: float
-    min_output_mw: float
-    base_cost_aud_per_mwh: float
-    slope_aud_per_mwh: float
+    offer_steps: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -456,10 +456,8 @@ class SimConfig:
         Historical data used for calibration and as inputs.
     synthetic_inputs : SyntheticInputsConfig
         Synthetic demand, wind and solar series.
-    thermal_offer_steps : int
-        Number of price steps per thermal block in the offer stack.
-    thermal_blocks : tuple of ThermalBlock
-        Thermal generation fleet.
+    thermal_supply : ThermalSupplyConfig
+        Calibration of the thermal offer stack.
     renewables : RenewableConfig
         Wind and solar offer behaviour.
     batteries : tuple of BatteryConfig
@@ -476,8 +474,7 @@ class SimConfig:
     market: MarketConfig
     data: DataConfig
     synthetic_inputs: SyntheticInputsConfig
-    thermal_offer_steps: int
-    thermal_blocks: tuple[ThermalBlock, ...]
+    thermal_supply: ThermalSupplyConfig
     renewables: RenewableConfig
     batteries: tuple[BatteryConfig, ...]
     battery_optimiser: BatteryOptimiserConfig
@@ -519,17 +516,7 @@ class SimConfig:
         )
         self._check_data()
         self._check_synthetic_inputs()
-        _require(
-            self.thermal_offer_steps >= 1,
-            "thermal_offer_steps must be at least 1",
-        )
-        for block in self.thermal_blocks:
-            _require(block.capacity_mw > 0, f"{block.name}: capacity <= 0")
-            _require(
-                0.0 <= block.min_output_mw <= block.capacity_mw,
-                f"{block.name}: need 0 <= min_output_mw <= capacity_mw",
-            )
-            _require(block.slope_aud_per_mwh >= 0, f"{block.name}: slope < 0")
+        self._check_thermal_supply()
         for battery in self.batteries:
             _require(battery.power_mw > 0, f"{battery.name}: power <= 0")
             _require(battery.energy_mwh > 0, f"{battery.name}: energy <= 0")
@@ -595,6 +582,21 @@ class SimConfig:
                 start <= datetime.date.fromisoformat(f"{month}-01") < end,
                 f"offer month {month} lies outside the data period",
             )
+
+    def _check_thermal_supply(self) -> None:
+        """Reject an impossible thermal supply calibration."""
+        supply = self.thermal_supply
+        _require(
+            supply.curve_form in CURVE_FORMS,
+            f"thermal_supply.curve_form must be one of {CURVE_FORMS}",
+        )
+        _require(supply.curve_segments >= 1, "curve_segments must be >= 1")
+        _require(
+            0.0 <= supply.must_run_quantile < 1.0,
+            "must_run_quantile must be in [0, 1)",
+        )
+        _require(supply.capacity_mw > 0, "thermal capacity_mw must be > 0")
+        _require(supply.offer_steps >= 1, "offer_steps must be >= 1")
 
     def _check_synthetic_inputs(self) -> None:
         """Reject impossible synthetic input parameters."""

@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.seeds import SeedBundle
@@ -10,8 +11,8 @@ TOLERANCE = 1e-6
 
 
 @pytest.fixture(scope="module")
-def factual(config: SimConfig) -> SimResult:
-    return run_simulation(config, SeedBundle.from_seed(11))
+def factual(config: SimConfig, market: CalibratedMarket) -> SimResult:
+    return run_simulation(config, market, SeedBundle.from_seed(11))
 
 
 @pytest.fixture(scope="module")
@@ -108,9 +109,11 @@ def test_charging_reduces_curtailment(
     assert np.all(reduction[charging] <= -net[charging] + TOLERANCE)
 
 
-def test_same_seed_gives_same_run(config: SimConfig) -> None:
-    first = run_simulation(config, SeedBundle.from_seed(3))
-    second = run_simulation(config, SeedBundle.from_seed(3))
+def test_same_seed_gives_same_run(
+    config: SimConfig, market: CalibratedMarket
+) -> None:
+    first = run_simulation(config, market, SeedBundle.from_seed(3))
+    second = run_simulation(config, market, SeedBundle.from_seed(3))
     np.testing.assert_array_equal(
         first.price_aud_per_mwh, second.price_aud_per_mwh
     )

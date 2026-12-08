@@ -22,7 +22,6 @@ def base_raw(base_config_path: Path) -> dict:
 
 def test_base_config_loads(config: SimConfig) -> None:
     assert isinstance(config, SimConfig)
-    assert len(config.thermal_blocks) == 5
     assert len(config.market.price_caps) == 4
 
 

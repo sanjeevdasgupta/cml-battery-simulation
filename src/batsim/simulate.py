@@ -2,9 +2,9 @@
 
 One run proceeds in three steps:
 
-1. Build every participant's offers from the exogenous inputs:
-   thermal blocks at cost, wind and solar in two price steps, and the
-   thermal fleet's must-run output.
+1. Build every participant's offers from the exogenous inputs: the
+   calibrated thermal offer stack, wind and solar in two price steps,
+   and the thermal fleet's must-run output.
 2. Each battery plans its schedule. It takes prices as given and
    foresees perfectly the prices the market would clear at without
    any battery.
@@ -24,6 +24,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
+from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.inputs.synthetic import ExogenousInputs, generate_synthetic_inputs
 from batsim.market.offers import (
@@ -32,7 +33,6 @@ from batsim.market.offers import (
     PriceSteps,
     battery_steps,
     combine,
-    must_run_output_mw,
     renewable_offers,
     thermal_offers,
 )
@@ -155,13 +155,17 @@ class SimResult:
         )
 
 
-def run_simulation(config: SimConfig, seeds: SeedBundle) -> SimResult:
+def run_simulation(
+    config: SimConfig, market: CalibratedMarket, seeds: SeedBundle
+) -> SimResult:
     """Simulate the market with the configured battery fleet.
 
     Parameters
     ----------
     config : SimConfig
         Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components.
     seeds : SeedBundle
         Random streams of the replication.
 
@@ -171,8 +175,8 @@ def run_simulation(config: SimConfig, seeds: SeedBundle) -> SimResult:
         Hourly prices, dispatch and the offers and bids submitted.
     """
     inputs = generate_synthetic_inputs(config, seeds.weather)
-    offers = build_offers(config, inputs)
-    must_run = must_run_output_mw(config.thermal_blocks)
+    offers = build_offers(config, market, inputs)
+    must_run = market.thermal.must_run_mw
     without_batteries = clear_period(
         config, inputs, offers, must_run, BatteryOperation.none(len(offers))
     )
@@ -191,7 +195,7 @@ def run_simulation(config: SimConfig, seeds: SeedBundle) -> SimResult:
 
 
 def build_offers(
-    config: SimConfig, inputs: ExogenousInputs
+    config: SimConfig, market: CalibratedMarket, inputs: ExogenousInputs
 ) -> tuple[PriceSteps, ...]:
     """Return the offers of all non-battery participants for each hour.
 
@@ -199,6 +203,8 @@ def build_offers(
     ----------
     config : SimConfig
         Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components.
     inputs : ExogenousInputs
         Hourly wind and solar availability.
 
@@ -207,7 +213,9 @@ def build_offers(
     tuple of PriceSteps
         One stack of thermal, wind and solar offers per hour.
     """
-    thermal = thermal_offers(config.thermal_blocks, config.thermal_offer_steps)
+    thermal = thermal_offers(
+        market.thermal.blocks, config.thermal_supply.offer_steps
+    )
     floor = config.market.price_floor_aud_per_mwh
     return tuple(
         combine(

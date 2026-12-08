@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.bid_based import BidBasedCounterfactual
@@ -96,11 +97,11 @@ def test_bid_based_on_hand_example() -> None:
 
 @pytest.mark.parametrize("outcome", OUTCOMES)
 def test_bid_based_matches_true_short_run_effect(
-    config: SimConfig, outcome: str
+    config: SimConfig, market: CalibratedMarket, outcome: str
 ) -> None:
     # With fixed offers, re-clearing the observed bids reproduces the
     # simulation's own counterfactual exactly.
-    factual = run_simulation(config, SeedBundle.from_seed(8))
+    factual = run_simulation(config, market, SeedBundle.from_seed(8))
     counterfactual = short_run_counterfactual(factual, config)
     truth = float(
         (
@@ -122,9 +123,11 @@ def test_bid_based_matches_true_short_run_effect(
 
 @pytest.mark.parametrize("outcome", OUTCOMES)
 def test_naive_regression_runs_on_simulated_data(
-    config: SimConfig, outcome: str
+    config: SimConfig, market: CalibratedMarket, outcome: str
 ) -> None:
-    data = observe(run_simulation(config, SeedBundle.from_seed(8)), config)
+    data = observe(
+        run_simulation(config, market, SeedBundle.from_seed(8)), config
+    )
     settings = config.estimators
     result = NaiveRegression(
         settings.naive_regression.hac_max_lags, settings.confidence_level

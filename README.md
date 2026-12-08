@@ -73,6 +73,20 @@ control) and can take hours. It can be interrupted and restarted;
 tables already saved are skipped. Once the extracts are saved, the
 NEMOSIS cache in `data/raw/nemosis/` can be deleted to free space.
 
+## Calibration
+
+The thermal offer stack is calibrated to the processed data at the
+start of every run. The price curve it follows, fitted to the
+calibration year, and how well each functional form reproduces
+observed prices can be inspected with:
+
+```bash
+uv run python scripts/calibrate_supply_curve.py
+```
+
+This writes the fit statistics and coefficients to
+`results/calibration/`.
+
 ## Running the study
 
 ```bash
@@ -83,7 +97,9 @@ uv run python scripts/run_montecarlo.py other.yaml --out results/
 This writes three files to `results/`, named with the date and the
 configuration: every replication's true effect and estimates, a
 summary of each estimator's bias, error and coverage, and the run's
-metadata (configuration hash, seed, package version).
+metadata: hashes of the configuration and the hourly data, the seed,
+the package version, and the calibrated market components, such as
+the thermal offer stack.
 
 ## Layout
 
@@ -92,6 +108,6 @@ metadata (configuration hash, seed, package version).
 | `config/` | All model parameters (`base.yaml`, scenario overrides) |
 | `src/batsim/` | The simulation and estimation package |
 | `tests/` | Unit and integration tests |
-| `scripts/` | Numbered entry points: download, calibrate, run |
+| `scripts/` | Entry points: download and prepare data, calibrate, run the study |
 | `notebooks/` | Exploration and figures |
-| `data/`, `results/` | Generated files, not under version control |
+| `data/`, `results/` | Data and results; only the processed hourly data are under version control |

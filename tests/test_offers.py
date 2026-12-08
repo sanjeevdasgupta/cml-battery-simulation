@@ -1,41 +1,48 @@
 import numpy as np
 import pytest
 
-from batsim.config import RenewableConfig, SimConfig, ThermalBlock
+from batsim.calibration.market import CalibratedMarket
+from batsim.config import RenewableConfig, SimConfig
 from batsim.market.offers import (
     PriceSteps,
+    ThermalBlock,
     combine,
-    must_run_output_mw,
     renewable_offers,
     thermal_offers,
 )
 
 
-def test_thermal_offers_keep_capacity_and_average_cost() -> None:
-    block = ThermalBlock("ccgt", 400.0, 0.0, 70.0, 20.0)
+def test_thermal_offers_keep_capacity_and_average_price() -> None:
+    block = ThermalBlock("thermal_1", 400.0, 70.0, 90.0)
     offers = thermal_offers([block], steps_per_block=10)
     assert len(offers) == 10
     assert offers.quantities_mw.sum() == pytest.approx(400.0)
     assert offers.prices_aud_per_mwh.mean() == pytest.approx(80.0)
     assert np.all(np.diff(offers.prices_aud_per_mwh) > 0)
-    assert set(offers.owners) == {"ccgt"}
+    assert set(offers.owners) == {"thermal_1"}
 
 
-def test_minimum_output_not_offered() -> None:
-    block = ThermalBlock("must_run", 200.0, 100.0, 40.0, 10.0)
-    offers = thermal_offers([block], steps_per_block=5)
-    assert offers.quantities_mw.sum() == pytest.approx(100.0)
-    # The offered part covers output from 100 to 200 MW, so its
-    # average marginal cost is the cost at 150 MW: 40 + 10 * 0.75.
-    assert offers.prices_aud_per_mwh.mean() == pytest.approx(47.5)
-    assert must_run_output_mw([block]) == 100.0
+def test_flat_block_is_offered_at_one_price() -> None:
+    offers = thermal_offers([ThermalBlock("flat", 100.0, 129.0, 129.0)], 4)
+    assert np.all(offers.prices_aud_per_mwh == 129.0)
 
 
-def test_thermal_offers_for_whole_fleet(config: SimConfig) -> None:
-    offers = thermal_offers(config.thermal_blocks, config.thermal_offer_steps)
-    total = sum(block.capacity_mw for block in config.thermal_blocks)
-    must_run = must_run_output_mw(config.thermal_blocks)
-    assert offers.quantities_mw.sum() + must_run == pytest.approx(total)
+@pytest.mark.parametrize(
+    ("capacity", "start", "end"), [(0.0, 10.0, 20.0), (50.0, 20.0, 10.0)]
+)
+def test_invalid_block_is_rejected(
+    capacity: float, start: float, end: float
+) -> None:
+    with pytest.raises(ValueError):
+        ThermalBlock("bad", capacity, start, end)
+
+
+def test_calibrated_stack_covers_thermal_capacity(
+    config: SimConfig, market: CalibratedMarket
+) -> None:
+    offers = thermal_offers(market.thermal.blocks, 10)
+    total = offers.quantities_mw.sum() + market.thermal.must_run_mw
+    assert total == pytest.approx(config.thermal_supply.capacity_mw)
 
 
 def test_renewable_offers_split_by_floor_share() -> None:

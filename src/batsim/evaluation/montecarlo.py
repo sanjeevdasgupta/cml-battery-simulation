@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 import pandas as pd
 
+from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.base import Estimator
@@ -94,6 +95,7 @@ def true_effect(
 
 def run_replication(
     config: SimConfig,
+    market: CalibratedMarket,
     replication: int,
     estimators: Sequence[Estimator],
 ) -> pd.DataFrame:
@@ -103,6 +105,8 @@ def run_replication(
     ----------
     config : SimConfig
         Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components.
     replication : int
         Replication index, starting at 0.
     estimators : sequence of Estimator
@@ -115,7 +119,7 @@ def run_replication(
         ``RESULT_COLUMNS``.
     """
     seed = replication_seed(config.monte_carlo.base_seed, replication)
-    factual = run_simulation(config, SeedBundle.from_seed(seed))
+    factual = run_simulation(config, market, SeedBundle.from_seed(seed))
     counterfactual = short_run_counterfactual(factual, config)
     data = observe(factual, config)
     rows = []
@@ -140,7 +144,9 @@ def run_replication(
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
 
 
-def run_monte_carlo(config: SimConfig) -> pd.DataFrame:
+def run_monte_carlo(
+    config: SimConfig, market: CalibratedMarket
+) -> pd.DataFrame:
     """Run all configured replications.
 
     Parameters
@@ -148,6 +154,8 @@ def run_monte_carlo(config: SimConfig) -> pd.DataFrame:
     config : SimConfig
         Simulation configuration; ``monte_carlo.n_replications`` sets
         the number of replications.
+    market : CalibratedMarket
+        Calibrated market components.
 
     Returns
     -------
@@ -159,5 +167,5 @@ def run_monte_carlo(config: SimConfig) -> pd.DataFrame:
     frames = []
     for replication in range(n_replications):
         logger.info("replication %d of %d", replication + 1, n_replications)
-        frames.append(run_replication(config, replication, estimators))
+        frames.append(run_replication(config, market, replication, estimators))
     return pd.concat(frames, ignore_index=True)

@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.observe import AnalystData, observe
 from batsim.seeds import SeedBundle
@@ -27,8 +28,8 @@ ALLOWED_IMPORTS = {
 
 
 @pytest.fixture(scope="module")
-def result(config: SimConfig) -> SimResult:
-    return run_simulation(config, SeedBundle.from_seed(4))
+def result(config: SimConfig, market: CalibratedMarket) -> SimResult:
+    return run_simulation(config, market, SeedBundle.from_seed(4))
 
 
 @pytest.fixture(scope="module")
