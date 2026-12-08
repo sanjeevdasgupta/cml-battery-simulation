@@ -37,30 +37,62 @@ market:
     - valid_from: "2026-07-01"
       price_cap_aud_per_mwh: 23200.0
 
+# Number of equal-sized price steps into which each thermal block's
+# rising marginal cost is divided when it is offered to the market.
+thermal_offer_steps: 10
+
 thermal_blocks:
   # Aggregated thermal fleet. The marginal cost of a block rises
   # linearly from base_cost to base_cost + slope over its capacity.
+  # min_output_mw must keep running for system security: it runs
+  # whatever the price and does not set the price. The rest of the
+  # block is offered at marginal cost.
   # Illustrative values.
   - name: must_run
     capacity_mw: 200.0
+    min_output_mw: 100.0
     base_cost_aud_per_mwh: 40.0
     slope_aud_per_mwh: 5.0
   - name: ccgt
     capacity_mw: 400.0
+    min_output_mw: 0.0
     base_cost_aud_per_mwh: 70.0
     slope_aud_per_mwh: 20.0
   - name: ocgt_1
     capacity_mw: 300.0
+    min_output_mw: 0.0
     base_cost_aud_per_mwh: 110.0
     slope_aud_per_mwh: 40.0
   - name: ocgt_2
-    capacity_mw: 300.0
+    capacity_mw: 400.0
+    min_output_mw: 0.0
     base_cost_aud_per_mwh: 160.0
     slope_aud_per_mwh: 80.0
   - name: liquid_fuel
-    capacity_mw: 200.0
+    capacity_mw: 400.0
+    min_output_mw: 0.0
     base_cost_aud_per_mwh: 300.0
     slope_aud_per_mwh: 200.0
+
+synthetic_inputs:
+  # Synthetic hourly demand, wind and solar, used to develop and test
+  # the simulation before historical data are used. Illustrative
+  # values with a South Australian summer pattern.
+  demand:
+    mean_mw: 1400.0
+    daily_amplitude_share: 0.2  # +-20% around the mean over the day
+    peak_hour: 18
+    noise_sd_mw: 50.0
+  wind:
+    capacity_mw: 2200.0
+    mean_capacity_factor: 0.35
+    persistence: 0.95  # hour-to-hour autocorrelation
+    noise_sd: 0.05  # hourly shock to the capacity factor
+  solar:
+    capacity_mw: 1000.0
+    sunrise_hour: 6.0
+    sunset_hour: 20.0
+    min_daily_clearness: 0.3  # cloudiest day relative to clear sky
 
 renewables:
   # Wind and solar offer a share of their available output at the
@@ -79,12 +111,30 @@ batteries:
     round_trip_efficiency: 0.85
     soc_min_share: 0.05
     soc_max_share: 0.95
+    # State of charge at the start of each optimisation period, as a
+    # share of energy capacity. The battery must end the period at
+    # least this full, so it cannot profit from running itself down.
+    initial_soc_share: 0.5
     degradation_cost_aud_per_mwh: 10.0
     # Small quadratic degradation term that makes the battery's
     # optimisation problem strictly convex, so its schedule is unique.
     # With 0.1, the term adds 5% to the linear degradation cost at
     # full discharge power.
     quadratic_degradation_factor: 0.1
+
+battery_optimiser:
+  # The quadratic degradation term is approximated by this many
+  # straight segments of increasing slope, so the battery problem can
+  # be solved as a mixed-integer linear program.
+  degradation_segments: 10
+  # Negligible cost per MWh charged or discharged that grows with the
+  # hour index. It only decides between otherwise equally profitable
+  # schedules (for example when several hours have exactly the same
+  # price), so the optimal schedule is unique.
+  tie_break_aud_per_mwh: 1.0e-6
+  # Required optimality: 0 means the solver must prove the schedule
+  # is optimal, not just close to optimal.
+  mip_relative_gap: 0.0
 
 monte_carlo:
   n_replications: 10

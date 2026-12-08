@@ -1,0 +1,195 @@
+"""Offers to sell and bids to buy electricity in one hour.
+
+Each participant submits price steps: a quantity it is willing to
+sell (or buy) at a given price. The NEM works the same way: "Power
+stations make offers to supply quantities of electricity in different
+price bands" (Australian Energy Regulator, 2025, State of the energy
+market 2025, Chapter 2: National Electricity Market, Box 2.1).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Sequence
+
+import numpy as np
+import numpy.typing as npt
+
+from batsim.config import RenewableConfig, ThermalBlock
+
+FloatArray = npt.NDArray[np.float64]
+StrArray = npt.NDArray[np.str_]
+
+WIND = "wind"
+SOLAR = "solar"
+
+
+@dataclasses.dataclass(frozen=True)
+class PriceSteps:
+    """Price steps offered (to sell) or bid (to buy) in one hour.
+
+    Attributes
+    ----------
+    prices_aud_per_mwh : numpy.ndarray of float
+        Price of each step, AUD/MWh.
+    quantities_mw : numpy.ndarray of float
+        Quantity of each step, MW (MWh over one hour).
+    owners : numpy.ndarray of str
+        Name of the participant that submitted each step.
+    """
+
+    prices_aud_per_mwh: FloatArray
+    quantities_mw: FloatArray
+    owners: StrArray
+
+    def __post_init__(self) -> None:
+        """Check that the arrays match and quantities are non-negative."""
+        n_steps = len(self.prices_aud_per_mwh)
+        if len(self.quantities_mw) != n_steps or len(self.owners) != n_steps:
+            raise ValueError("prices, quantities and owners must match")
+        if np.any(self.quantities_mw < 0):
+            raise ValueError("quantities must be non-negative")
+        if not np.all(np.isfinite(self.prices_aud_per_mwh)):
+            raise ValueError("prices must be finite")
+
+    @classmethod
+    def empty(cls) -> PriceSteps:
+        """Return a stack without any steps."""
+        return cls(np.empty(0), np.empty(0), np.empty(0, dtype=np.str_))
+
+    def __len__(self) -> int:
+        """Return the number of price steps."""
+        return len(self.prices_aud_per_mwh)
+
+
+def combine(stacks: Sequence[PriceSteps]) -> PriceSteps:
+    """Join several stacks of price steps into one.
+
+    Parameters
+    ----------
+    stacks : sequence of PriceSteps
+        Stacks to join, in order.
+
+    Returns
+    -------
+    PriceSteps
+        All steps of all stacks.
+    """
+    if not stacks:
+        return PriceSteps.empty()
+    return PriceSteps(
+        prices_aud_per_mwh=np.concatenate(
+            [stack.prices_aud_per_mwh for stack in stacks]
+        ),
+        quantities_mw=np.concatenate(
+            [stack.quantities_mw for stack in stacks]
+        ),
+        owners=np.concatenate([stack.owners for stack in stacks]),
+    )
+
+
+def thermal_offers(
+    blocks: Sequence[ThermalBlock], steps_per_block: int
+) -> PriceSteps:
+    """Offer the flexible capacity of each thermal block at cost.
+
+    The capacity above a block's minimum output is divided into
+    ``steps_per_block`` equal steps, each offered at the marginal cost
+    at its midpoint, so the average offer price equals the average
+    marginal cost over that range. Minimum output is not offered: it
+    runs regardless of price (see ``must_run_output_mw``).
+
+    Parameters
+    ----------
+    blocks : sequence of ThermalBlock
+        Thermal fleet.
+    steps_per_block : int
+        Number of steps per block, at least 1.
+
+    Returns
+    -------
+    PriceSteps
+        ``len(blocks) * steps_per_block`` offers.
+    """
+    if steps_per_block < 1:
+        raise ValueError("steps_per_block must be at least 1")
+    return combine([_block_offers(block, steps_per_block) for block in blocks])
+
+
+def must_run_output_mw(blocks: Sequence[ThermalBlock]) -> float:
+    """Return the total minimum output of the thermal fleet.
+
+    Parameters
+    ----------
+    blocks : sequence of ThermalBlock
+        Thermal fleet.
+
+    Returns
+    -------
+    float
+        Output that runs regardless of price, MW.
+    """
+    return float(sum(block.min_output_mw for block in blocks))
+
+
+def _block_offers(block: ThermalBlock, steps_per_block: int) -> PriceSteps:
+    """Offers of one block's capacity above its minimum output."""
+    flexible_mw = block.capacity_mw - block.min_output_mw
+    # Output at the middle of each step, as a share of capacity.
+    step_middles = (np.arange(steps_per_block) + 0.5) / steps_per_block
+    output_share = (
+        block.min_output_mw + step_middles * flexible_mw
+    ) / block.capacity_mw
+    prices = (
+        block.base_cost_aud_per_mwh + block.slope_aud_per_mwh * output_share
+    )
+    quantities = np.full(steps_per_block, flexible_mw / steps_per_block)
+    owners = np.full(steps_per_block, block.name)
+    return PriceSteps(prices, quantities, owners)
+
+
+def renewable_offers(
+    wind_available_mw: float,
+    solar_available_mw: float,
+    renewables: RenewableConfig,
+    price_floor_aud_per_mwh: float,
+) -> PriceSteps:
+    """Offer wind and solar output in two steps each.
+
+    A share ``renewables.floor_share`` of available output is offered
+    at the price floor and the rest at
+    ``renewables.offer_price_aud_per_mwh``.
+
+    Parameters
+    ----------
+    wind_available_mw, solar_available_mw : float
+        Output that could be generated this hour, MW.
+    renewables : RenewableConfig
+        Offer behaviour of wind and solar generators.
+    price_floor_aud_per_mwh : float
+        Market price floor, AUD/MWh.
+
+    Returns
+    -------
+    PriceSteps
+        Four offers, owned by ``"wind"`` and ``"solar"``.
+    """
+    share = renewables.floor_share
+    quantities = np.array(
+        [
+            share * wind_available_mw,
+            (1.0 - share) * wind_available_mw,
+            share * solar_available_mw,
+            (1.0 - share) * solar_available_mw,
+        ]
+    )
+    prices = np.array(
+        [
+            price_floor_aud_per_mwh,
+            renewables.offer_price_aud_per_mwh,
+            price_floor_aud_per_mwh,
+            renewables.offer_price_aud_per_mwh,
+        ]
+    )
+    owners = np.array([WIND, WIND, SOLAR, SOLAR])
+    return PriceSteps(prices, quantities, owners)

@@ -142,6 +142,10 @@ class ThermalBlock:
         Identifier of the block.
     capacity_mw : float
         Maximum output, MW.
+    min_output_mw : float
+        Output that must keep running regardless of price, for
+        example to keep enough synchronous generation online for
+        system security, MW.
     base_cost_aud_per_mwh : float
         Marginal cost at zero output, AUD/MWh.
     slope_aud_per_mwh : float
@@ -150,8 +154,102 @@ class ThermalBlock:
 
     name: str
     capacity_mw: float
+    min_output_mw: float
     base_cost_aud_per_mwh: float
     slope_aud_per_mwh: float
+
+
+@dataclasses.dataclass(frozen=True)
+class DemandProfile:
+    """Parameters of synthetic hourly demand.
+
+    Demand follows a daily cosine around its mean, plus normal noise.
+
+    Attributes
+    ----------
+    mean_mw : float
+        Average demand, MW.
+    daily_amplitude_share : float
+        Daily swing as a share of the mean, between 0 and 1.
+    peak_hour : int
+        Hour of the day (0 to 23) at which demand peaks.
+    noise_sd_mw : float
+        Standard deviation of hourly noise, MW.
+    """
+
+    mean_mw: float
+    daily_amplitude_share: float
+    peak_hour: int
+    noise_sd_mw: float
+
+
+@dataclasses.dataclass(frozen=True)
+class WindProfile:
+    """Parameters of synthetic hourly wind availability.
+
+    The capacity factor follows a first-order autoregressive process
+    around its mean, cut off at 0 and 1.
+
+    Attributes
+    ----------
+    capacity_mw : float
+        Installed wind capacity, MW.
+    mean_capacity_factor : float
+        Long-run mean capacity factor, between 0 and 1.
+    persistence : float
+        Autocorrelation of the capacity factor from one hour to the
+        next, between 0 and 1 (excluding 1).
+    noise_sd : float
+        Standard deviation of the hourly shock to the capacity factor.
+    """
+
+    capacity_mw: float
+    mean_capacity_factor: float
+    persistence: float
+    noise_sd: float
+
+
+@dataclasses.dataclass(frozen=True)
+class SolarProfile:
+    """Parameters of synthetic hourly solar availability.
+
+    Output follows a half-sine between sunrise and sunset, scaled by a
+    random clearness factor drawn once per day.
+
+    Attributes
+    ----------
+    capacity_mw : float
+        Installed utility-scale solar capacity, MW.
+    sunrise_hour, sunset_hour : float
+        Hours of the day at which output starts and ends.
+    min_daily_clearness : float
+        Lowest daily clearness factor, between 0 and 1. Each day's
+        factor is drawn uniformly between this value and 1.
+    """
+
+    capacity_mw: float
+    sunrise_hour: float
+    sunset_hour: float
+    min_daily_clearness: float
+
+
+@dataclasses.dataclass(frozen=True)
+class SyntheticInputsConfig:
+    """Parameters of the synthetic demand, wind and solar series.
+
+    Attributes
+    ----------
+    demand : DemandProfile
+        Synthetic demand.
+    wind : WindProfile
+        Synthetic wind availability.
+    solar : SolarProfile
+        Synthetic solar availability.
+    """
+
+    demand: DemandProfile
+    wind: WindProfile
+    solar: SolarProfile
 
 
 @dataclasses.dataclass(frozen=True)
@@ -189,6 +287,10 @@ class BatteryConfig:
     soc_min_share, soc_max_share : float
         Lower and upper limits of the state of charge, as shares of
         ``energy_mwh``.
+    initial_soc_share : float
+        State of charge at the start of each optimisation period, as a
+        share of ``energy_mwh``. The battery must end the period at
+        least this full.
     degradation_cost_aud_per_mwh : float
         Linear degradation cost per MWh discharged, AUD/MWh.
     quadratic_degradation_factor : float
@@ -202,6 +304,7 @@ class BatteryConfig:
     round_trip_efficiency: float
     soc_min_share: float
     soc_max_share: float
+    initial_soc_share: float
     degradation_cost_aud_per_mwh: float
     quadratic_degradation_factor: float
 
@@ -225,6 +328,29 @@ class BatteryConfig:
             * self.degradation_cost_aud_per_mwh
             / self.power_mw
         )
+
+
+@dataclasses.dataclass(frozen=True)
+class BatteryOptimiserConfig:
+    """Settings of the battery's optimisation problem.
+
+    Attributes
+    ----------
+    degradation_segments : int
+        Number of straight segments approximating the quadratic
+        degradation term.
+    tie_break_aud_per_mwh : float
+        Tiny cost per MWh charged or discharged, multiplied by the
+        hour index, that selects one schedule among equally
+        profitable ones, AUD/MWh.
+    mip_relative_gap : float
+        Relative optimality gap at which the solver may stop; 0
+        requires a proven optimum.
+    """
+
+    degradation_segments: int
+    tie_break_aud_per_mwh: float
+    mip_relative_gap: float
 
 
 @dataclasses.dataclass(frozen=True)
@@ -253,21 +379,30 @@ class SimConfig:
         Time settings.
     market : MarketConfig
         Price limits.
+    synthetic_inputs : SyntheticInputsConfig
+        Synthetic demand, wind and solar series.
+    thermal_offer_steps : int
+        Number of price steps per thermal block in the offer stack.
     thermal_blocks : tuple of ThermalBlock
         Thermal generation fleet.
     renewables : RenewableConfig
         Wind and solar offer behaviour.
     batteries : tuple of BatteryConfig
         Battery fleet.
+    battery_optimiser : BatteryOptimiserConfig
+        Settings of the battery's optimisation problem.
     monte_carlo : MonteCarloConfig
         Replication settings.
     """
 
     simulation: SimulationConfig
     market: MarketConfig
+    synthetic_inputs: SyntheticInputsConfig
+    thermal_offer_steps: int
     thermal_blocks: tuple[ThermalBlock, ...]
     renewables: RenewableConfig
     batteries: tuple[BatteryConfig, ...]
+    battery_optimiser: BatteryOptimiserConfig
     monte_carlo: MonteCarloConfig
 
     def __post_init__(self) -> None:
@@ -303,8 +438,17 @@ class SimConfig:
             0.0 <= self.renewables.floor_share <= 1.0,
             "renewables.floor_share must be between 0 and 1",
         )
+        self._check_synthetic_inputs()
+        _require(
+            self.thermal_offer_steps >= 1,
+            "thermal_offer_steps must be at least 1",
+        )
         for block in self.thermal_blocks:
             _require(block.capacity_mw > 0, f"{block.name}: capacity <= 0")
+            _require(
+                0.0 <= block.min_output_mw <= block.capacity_mw,
+                f"{block.name}: need 0 <= min_output_mw <= capacity_mw",
+            )
             _require(block.slope_aud_per_mwh >= 0, f"{block.name}: slope < 0")
         for battery in self.batteries:
             _require(battery.power_mw > 0, f"{battery.name}: power <= 0")
@@ -318,9 +462,60 @@ class SimConfig:
                 f"{battery.name}: need 0 <= soc_min < soc_max <= 1",
             )
             _require(
+                battery.soc_min_share
+                <= battery.initial_soc_share
+                <= battery.soc_max_share,
+                f"{battery.name}: initial state of charge outside limits",
+            )
+            _require(
                 battery.quadratic_degradation_factor >= 0,
                 f"{battery.name}: quadratic factor < 0",
             )
+        optimiser = self.battery_optimiser
+        _require(
+            optimiser.degradation_segments >= 1,
+            "degradation_segments must be at least 1",
+        )
+        _require(
+            optimiser.tie_break_aud_per_mwh >= 0,
+            "tie_break_aud_per_mwh must be non-negative",
+        )
+        _require(
+            optimiser.mip_relative_gap >= 0,
+            "mip_relative_gap must be non-negative",
+        )
+
+    def _check_synthetic_inputs(self) -> None:
+        """Reject impossible synthetic input parameters."""
+        demand = self.synthetic_inputs.demand
+        wind = self.synthetic_inputs.wind
+        solar = self.synthetic_inputs.solar
+        _require(demand.mean_mw > 0, "demand.mean_mw must be positive")
+        _require(
+            0.0 <= demand.daily_amplitude_share < 1.0,
+            "demand.daily_amplitude_share must be in [0, 1)",
+        )
+        _require(0 <= demand.peak_hour <= 23, "demand.peak_hour: 0 to 23")
+        _require(demand.noise_sd_mw >= 0, "demand.noise_sd_mw < 0")
+        _require(wind.capacity_mw >= 0, "wind.capacity_mw < 0")
+        _require(
+            0.0 <= wind.mean_capacity_factor <= 1.0,
+            "wind.mean_capacity_factor must be in [0, 1]",
+        )
+        _require(
+            0.0 <= wind.persistence < 1.0,
+            "wind.persistence must be in [0, 1)",
+        )
+        _require(wind.noise_sd >= 0, "wind.noise_sd < 0")
+        _require(solar.capacity_mw >= 0, "solar.capacity_mw < 0")
+        _require(
+            0.0 <= solar.sunrise_hour < solar.sunset_hour <= 24.0,
+            "need 0 <= sunrise_hour < sunset_hour <= 24",
+        )
+        _require(
+            0.0 <= solar.min_daily_clearness <= 1.0,
+            "solar.min_daily_clearness must be in [0, 1]",
+        )
 
 
 class ConfigError(ValueError):
