@@ -10,6 +10,7 @@ dependencies = [
     "scipy>=1.14",
     "pyyaml>=6.0",
     "highspy>=1.8",
+    "statsmodels>=0.14",
 ]
 
 [dependency-groups]
@@ -51,7 +52,7 @@ strict = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["highspy.*"]
+module = ["highspy.*", "statsmodels.*"]
 ignore_missing_imports = true
 
 # highspy ships without complete type information, so calls into it

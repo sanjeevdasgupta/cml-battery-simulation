@@ -1,9 +1,7 @@
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from batsim.config import RenewableConfig, ThermalBlock, load_config
+from batsim.config import RenewableConfig, SimConfig, ThermalBlock
 from batsim.market.offers import (
     PriceSteps,
     combine,
@@ -11,8 +9,6 @@ from batsim.market.offers import (
     renewable_offers,
     thermal_offers,
 )
-
-BASE = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
 
 
 def test_thermal_offers_keep_capacity_and_average_cost() -> None:
@@ -35,8 +31,7 @@ def test_minimum_output_not_offered() -> None:
     assert must_run_output_mw([block]) == 100.0
 
 
-def test_thermal_offers_for_whole_fleet() -> None:
-    config = load_config(BASE)
+def test_thermal_offers_for_whole_fleet(config: SimConfig) -> None:
     offers = thermal_offers(config.thermal_blocks, config.thermal_offer_steps)
     total = sum(block.capacity_mw for block in config.thermal_blocks)
     must_run = must_run_output_mw(config.thermal_blocks)

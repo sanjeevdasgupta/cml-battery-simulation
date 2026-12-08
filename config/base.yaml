@@ -136,6 +136,13 @@ battery_optimiser:
   # is optimal, not just close to optimal.
   mip_relative_gap: 0.0
 
+estimators:
+  naive_regression:
+    # Maximum lag of the heteroskedasticity- and autocorrelation-
+    # consistent (Newey-West) standard errors, in hours: one day.
+    hac_max_lags: 24
+  confidence_level: 0.95
+
 monte_carlo:
   n_replications: 10
   base_seed: 20261208

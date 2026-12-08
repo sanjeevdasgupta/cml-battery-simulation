@@ -1,20 +1,12 @@
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from batsim.config import SimConfig, load_config
+from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.seeds import SeedBundle
 from batsim.simulate import SimResult, run_simulation
 
-BASE = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
 TOLERANCE = 1e-6
-
-
-@pytest.fixture(scope="module")
-def config() -> SimConfig:
-    return load_config(BASE)
 
 
 @pytest.fixture(scope="module")
@@ -73,12 +65,24 @@ def test_batteries_actually_operate(factual: SimResult) -> None:
     assert factual.battery_discharge_mw.sum() > 0
 
 
-def test_counterfactual_has_no_batteries_and_same_inputs(
+def test_counterfactual_removes_only_the_batteries(
     factual: SimResult, counterfactual: SimResult
 ) -> None:
+    batteries = factual.battery_plan.names
     assert counterfactual.battery_charge_mw.size == 0
     assert counterfactual.inputs is factual.inputs
-    assert counterfactual.offers is factual.offers
+    for with_batteries, without in zip(
+        factual.offers, counterfactual.offers, strict=True
+    ):
+        assert not np.isin(without.owners, batteries).any()
+        kept = ~np.isin(with_batteries.owners, batteries)
+        np.testing.assert_array_equal(
+            with_batteries.quantities_mw[kept], without.quantities_mw
+        )
+        np.testing.assert_array_equal(
+            with_batteries.prices_aud_per_mwh[kept],
+            without.prices_aud_per_mwh,
+        )
 
 
 def test_charging_raises_and_discharging_lowers_prices(

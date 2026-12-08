@@ -19,12 +19,9 @@ from __future__ import annotations
 import dataclasses
 
 import numpy as np
-import numpy.typing as npt
 
 from batsim.market.offers import PriceSteps
-
-FloatArray = npt.NDArray[np.float64]
-IntArray = npt.NDArray[np.intp]
+from batsim.types import FloatArray, IntArray
 
 QUANTITY_TOLERANCE_MW = 1e-9
 

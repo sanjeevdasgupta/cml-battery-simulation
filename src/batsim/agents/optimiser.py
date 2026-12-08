@@ -25,12 +25,10 @@ from collections.abc import Mapping
 
 import highspy
 import numpy as np
-import numpy.typing as npt
 from scipy import sparse
 
 from batsim.config import BatteryConfig, BatteryOptimiserConfig
-
-FloatArray = npt.NDArray[np.float64]
+from batsim.types import FloatArray, IntArray
 
 
 @dataclasses.dataclass(frozen=True)
@@ -209,7 +207,7 @@ def _build_model(
     soc_cols = np.arange(columns.soc.start, columns.soc.stop)
     rows, cols, coefficients = [], [], []
 
-    def add(row_ids: np.ndarray, col_ids: np.ndarray, value: float) -> None:
+    def add(row_ids: IntArray, col_ids: IntArray, value: float) -> None:
         rows.append(row_ids)
         cols.append(col_ids)
         coefficients.append(np.full(len(row_ids), value))

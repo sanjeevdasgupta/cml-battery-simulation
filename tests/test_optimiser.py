@@ -1,24 +1,22 @@
 import dataclasses
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
-from batsim.config import BatteryConfig, BatteryOptimiserConfig, load_config
+from batsim.config import BatteryConfig, BatteryOptimiserConfig, SimConfig
 
-BASE = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
 TOLERANCE = 1e-6
 
 
 @pytest.fixture(scope="module")
-def battery() -> BatteryConfig:
-    return load_config(BASE).batteries[0]
+def battery(config: SimConfig) -> BatteryConfig:
+    return config.batteries[0]
 
 
 @pytest.fixture(scope="module")
-def settings() -> BatteryOptimiserConfig:
-    return load_config(BASE).battery_optimiser
+def settings(config: SimConfig) -> BatteryOptimiserConfig:
+    return config.battery_optimiser
 
 
 def _daily_prices(n_days: int) -> np.ndarray:

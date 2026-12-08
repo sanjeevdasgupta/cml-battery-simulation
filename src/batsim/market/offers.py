@@ -13,12 +13,9 @@ import dataclasses
 from collections.abc import Sequence
 
 import numpy as np
-import numpy.typing as npt
 
 from batsim.config import RenewableConfig, ThermalBlock
-
-FloatArray = npt.NDArray[np.float64]
-StrArray = npt.NDArray[np.str_]
+from batsim.types import FloatArray, StrArray
 
 WIND = "wind"
 SOLAR = "solar"
@@ -193,3 +190,68 @@ def renewable_offers(
     )
     owners = np.array([WIND, WIND, SOLAR, SOLAR])
     return PriceSteps(prices, quantities, owners)
+
+
+def battery_steps(
+    names: Sequence[str],
+    charge_mw: FloatArray,
+    discharge_mw: FloatArray,
+    price_floor_aud_per_mwh: float,
+    price_cap_aud_per_mwh: float,
+) -> tuple[PriceSteps, PriceSteps]:
+    """Submit planned battery operation so that it is always accepted.
+
+    Discharging is offered at the price floor and charging is bid at
+    the price cap, so the batteries act as price takers.
+
+    Parameters
+    ----------
+    names : sequence of str
+        Battery names.
+    charge_mw, discharge_mw : numpy.ndarray of float
+        Planned charging and discharging of each battery this hour, MW.
+    price_floor_aud_per_mwh, price_cap_aud_per_mwh : float
+        Market price floor and cap this hour, AUD/MWh.
+
+    Returns
+    -------
+    offers : PriceSteps
+        One discharge offer per battery.
+    bids : PriceSteps
+        One charging bid per battery.
+    """
+    owners = np.array(names, dtype=np.str_)
+    offers = PriceSteps(
+        np.full(len(owners), price_floor_aud_per_mwh),
+        np.array(discharge_mw, dtype=np.float64),
+        owners,
+    )
+    bids = PriceSteps(
+        np.full(len(owners), price_cap_aud_per_mwh),
+        np.array(charge_mw, dtype=np.float64),
+        owners.copy(),
+    )
+    return offers, bids
+
+
+def without_owners(steps: PriceSteps, owners: Sequence[str]) -> PriceSteps:
+    """Return the price steps not submitted by any of ``owners``.
+
+    Parameters
+    ----------
+    steps : PriceSteps
+        Offers or bids.
+    owners : sequence of str
+        Participants whose steps are removed.
+
+    Returns
+    -------
+    PriceSteps
+        The remaining steps.
+    """
+    keep = ~np.isin(steps.owners, np.array(owners, dtype=np.str_))
+    return PriceSteps(
+        steps.prices_aud_per_mwh[keep],
+        steps.quantities_mw[keep],
+        steps.owners[keep],
+    )

@@ -21,10 +21,9 @@ from batsim.config import (
     SolarProfile,
     WindProfile,
 )
+from batsim.types import FloatArray
 
 HOURS_PER_DAY = 24
-
-FloatArray = npt.NDArray[np.float64]
 
 
 @dataclasses.dataclass(frozen=True)

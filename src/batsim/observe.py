@@ -1,0 +1,168 @@
+"""Information firewall between the simulation and the estimators.
+
+The estimators may only use what an analyst of the real market could
+observe. In the NEM this includes prices, demand, per-unit output
+(including each battery's charging and discharging), wind and solar
+availability, installed capacity and the offers every participant
+submitted. It excludes anything internal to the simulation: the
+batteries' plans and price expectations, random seeds and every
+counterfactual outcome.
+
+``observe`` is the only route from a simulation result to the
+estimators. Everything it returns is a read-only copy.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import numpy.typing as npt
+
+from batsim.config import SimConfig
+from batsim.market.offers import PriceSteps
+from batsim.outcomes import curtailment_mw, net_discharge_mw
+from batsim.simulate import SimResult
+from batsim.types import FloatArray
+
+
+@dataclasses.dataclass(frozen=True)
+class AnalystData:
+    """Everything an analyst observes about one simulated period.
+
+    Hourly arrays have one entry (or row) per hour.
+
+    Attributes
+    ----------
+    timestamps : numpy.ndarray of datetime64[h]
+        Start of each hour, NEM time.
+    price_aud_per_mwh : numpy.ndarray of float
+        Market clearing price, AUD/MWh.
+    price_floor_aud_per_mwh : float
+        Market price floor, AUD/MWh.
+    price_cap_aud_per_mwh : numpy.ndarray of float
+        Market price cap in each hour, AUD/MWh.
+    demand_mw : numpy.ndarray of float
+        Demand, MW.
+    wind_available_mw, solar_available_mw : numpy.ndarray of float
+        Wind and solar output that could have been generated, MW.
+    wind_dispatch_mw, solar_dispatch_mw : numpy.ndarray of float
+        Dispatched wind and solar output, MW.
+    thermal_dispatch_mw : numpy.ndarray of float
+        Dispatched thermal output, MW.
+    must_run_mw : float
+        Thermal output that runs regardless of price, MW.
+    battery_names : tuple of str
+        Battery names, in the order of the battery columns.
+    battery_power_mw, battery_energy_mwh : numpy.ndarray of float
+        Installed power and energy capacity of each battery.
+    battery_charge_mw, battery_discharge_mw : numpy.ndarray of float
+        Charging and discharging of each battery, MW, one column per
+        battery.
+    offers : tuple of PriceSteps
+        All offers to sell submitted in each hour, batteries included.
+    bids : tuple of PriceSteps
+        All bids to buy submitted in each hour (battery charging).
+    """
+
+    timestamps: npt.NDArray[np.datetime64]
+    price_aud_per_mwh: FloatArray
+    price_floor_aud_per_mwh: float
+    price_cap_aud_per_mwh: FloatArray
+    demand_mw: FloatArray
+    wind_available_mw: FloatArray
+    solar_available_mw: FloatArray
+    wind_dispatch_mw: FloatArray
+    solar_dispatch_mw: FloatArray
+    thermal_dispatch_mw: FloatArray
+    must_run_mw: float
+    battery_names: tuple[str, ...]
+    battery_power_mw: FloatArray
+    battery_energy_mwh: FloatArray
+    battery_charge_mw: FloatArray
+    battery_discharge_mw: FloatArray
+    offers: tuple[PriceSteps, ...]
+    bids: tuple[PriceSteps, ...]
+
+    @property
+    def n_hours(self) -> int:
+        """Number of hours covered."""
+        return len(self.timestamps)
+
+    @property
+    def curtailment_mw(self) -> FloatArray:
+        """Available wind and solar output that was not dispatched, MW."""
+        return curtailment_mw(
+            self.wind_available_mw,
+            self.solar_available_mw,
+            self.wind_dispatch_mw,
+            self.solar_dispatch_mw,
+        )
+
+    @property
+    def fleet_net_discharge_mw(self) -> FloatArray:
+        """Discharging minus charging of all batteries together, MW."""
+        return net_discharge_mw(
+            self.battery_charge_mw, self.battery_discharge_mw
+        )
+
+
+def observe(result: SimResult, config: SimConfig) -> AnalystData:
+    """Return the observable part of a simulation result.
+
+    Parameters
+    ----------
+    result : SimResult
+        Outcome of a simulation run.
+    config : SimConfig
+        Configuration of the run, for the price floor and installed
+        battery capacity.
+
+    Returns
+    -------
+    AnalystData
+        Read-only copies of the observable data.
+    """
+    inputs = result.inputs
+    names = result.battery_plan.names
+    batteries = {battery.name: battery for battery in config.batteries}
+    return AnalystData(
+        timestamps=_frozen(inputs.timestamps),
+        price_aud_per_mwh=_frozen(result.price_aud_per_mwh),
+        price_floor_aud_per_mwh=config.market.price_floor_aud_per_mwh,
+        price_cap_aud_per_mwh=_frozen(result.price_cap_aud_per_mwh),
+        demand_mw=_frozen(inputs.demand_mw),
+        wind_available_mw=_frozen(inputs.wind_available_mw),
+        solar_available_mw=_frozen(inputs.solar_available_mw),
+        wind_dispatch_mw=_frozen(result.wind_dispatch_mw),
+        solar_dispatch_mw=_frozen(result.solar_dispatch_mw),
+        thermal_dispatch_mw=_frozen(result.thermal_dispatch_mw),
+        must_run_mw=result.must_run_mw,
+        battery_names=names,
+        battery_power_mw=_frozen(
+            np.array([batteries[name].power_mw for name in names])
+        ),
+        battery_energy_mwh=_frozen(
+            np.array([batteries[name].energy_mwh for name in names])
+        ),
+        battery_charge_mw=_frozen(result.battery_charge_mw),
+        battery_discharge_mw=_frozen(result.battery_discharge_mw),
+        offers=tuple(_frozen_steps(stack) for stack in result.offers),
+        bids=tuple(_frozen_steps(stack) for stack in result.bids),
+    )
+
+
+def _frozen[T: np.generic](values: npt.NDArray[T]) -> npt.NDArray[T]:
+    """Return a read-only copy of an array."""
+    copy = np.array(values, copy=True)
+    copy.flags.writeable = False
+    return copy
+
+
+def _frozen_steps(steps: PriceSteps) -> PriceSteps:
+    """Return a copy of price steps whose arrays are read-only."""
+    return PriceSteps(
+        _frozen(steps.prices_aud_per_mwh),
+        _frozen(steps.quantities_mw),
+        _frozen(steps.owners),
+    )

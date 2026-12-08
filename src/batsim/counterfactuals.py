@@ -11,6 +11,7 @@ participant changes its offers in response.
 from __future__ import annotations
 
 from batsim.config import SimConfig
+from batsim.market.offers import without_owners
 from batsim.simulate import BatteryOperation, SimResult, clear_period
 
 
@@ -31,10 +32,12 @@ def short_run_counterfactual(
     SimResult
         Hourly outcome without batteries.
     """
+    batteries = factual.battery_plan.names
+    offers = [without_owners(stack, batteries) for stack in factual.offers]
     return clear_period(
         config,
         factual.inputs,
-        factual.offers,
+        offers,
         factual.must_run_mw,
         BatteryOperation.none(factual.inputs.n_hours),
     )

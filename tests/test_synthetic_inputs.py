@@ -1,19 +1,11 @@
 import dataclasses
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from batsim.config import SimConfig, load_config
+from batsim.config import SimConfig
 from batsim.inputs.synthetic import ExogenousInputs, generate_synthetic_inputs
 from batsim.seeds import SeedBundle
-
-BASE = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
-
-
-@pytest.fixture(scope="module")
-def config() -> SimConfig:
-    return load_config(BASE)
 
 
 @pytest.fixture(scope="module")

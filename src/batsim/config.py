@@ -354,6 +354,36 @@ class BatteryOptimiserConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class NaiveRegressionConfig:
+    """Settings of the naive regression estimator.
+
+    Attributes
+    ----------
+    hac_max_lags : int
+        Maximum lag, in hours, of the Newey-West standard errors.
+    """
+
+    hac_max_lags: int
+
+
+@dataclasses.dataclass(frozen=True)
+class EstimatorsConfig:
+    """Settings shared by or specific to the estimators.
+
+    Attributes
+    ----------
+    naive_regression : NaiveRegressionConfig
+        Settings of the naive regression.
+    confidence_level : float
+        Coverage of the reported confidence intervals, between 0
+        and 1.
+    """
+
+    naive_regression: NaiveRegressionConfig
+    confidence_level: float
+
+
+@dataclasses.dataclass(frozen=True)
 class MonteCarloConfig:
     """Replication settings.
 
@@ -391,6 +421,8 @@ class SimConfig:
         Battery fleet.
     battery_optimiser : BatteryOptimiserConfig
         Settings of the battery's optimisation problem.
+    estimators : EstimatorsConfig
+        Settings of the estimators.
     monte_carlo : MonteCarloConfig
         Replication settings.
     """
@@ -403,6 +435,7 @@ class SimConfig:
     renewables: RenewableConfig
     batteries: tuple[BatteryConfig, ...]
     battery_optimiser: BatteryOptimiserConfig
+    estimators: EstimatorsConfig
     monte_carlo: MonteCarloConfig
 
     def __post_init__(self) -> None:
@@ -483,6 +516,14 @@ class SimConfig:
         _require(
             optimiser.mip_relative_gap >= 0,
             "mip_relative_gap must be non-negative",
+        )
+        _require(
+            self.estimators.naive_regression.hac_max_lags >= 0,
+            "hac_max_lags must be non-negative",
+        )
+        _require(
+            0.0 < self.estimators.confidence_level < 1.0,
+            "confidence_level must be between 0 and 1",
         )
 
     def _check_synthetic_inputs(self) -> None:
