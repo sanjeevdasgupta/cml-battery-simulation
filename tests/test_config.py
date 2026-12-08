@@ -27,7 +27,7 @@ def test_base_config_loads(config: SimConfig) -> None:
 
 def test_config_is_frozen(config: SimConfig) -> None:
     with pytest.raises(AttributeError):
-        config.simulation.n_hours = 1  # type: ignore[misc]
+        config.simulation.n_days = 1  # type: ignore[misc]
 
 
 def test_unknown_key_rejected(tmp_path: Path, base_raw: dict) -> None:
@@ -58,11 +58,11 @@ def test_unsorted_caps_rejected(tmp_path: Path, base_raw: dict) -> None:
         load_config(_write(tmp_path, raw))
 
 
-def test_start_before_first_cap_rejected(
+def test_data_before_first_cap_rejected(
     tmp_path: Path, base_raw: dict
 ) -> None:
     raw = base_raw
-    raw["simulation"]["start"] = "2020-01-01T00:00"
+    raw["data"]["period_start"] = "2020-01-01"
     with pytest.raises(ConfigError, match="before the first price cap"):
         load_config(_write(tmp_path, raw))
 

@@ -1,7 +1,7 @@
 """Thermal offer stack calibrated to the empirical price curve.
 
 The thermal fleet is represented by the price curve fitted to thermal
-net load in the calibration year (:mod:`batsim.calibration.supply_curve`),
+net load over the data period (:mod:`batsim.calibration.supply_curve`),
 at the average level of the day effects. Must-run output, the low
 quantile of observed thermal output, runs whatever the price and is
 not offered. The capacity above it is offered in blocks, one for each
@@ -22,6 +22,7 @@ from batsim.calibration.supply_curve import (
     thermal_net_load,
 )
 from batsim.config import DataConfig, ThermalSupplyConfig
+from batsim.data.prepare import data_period
 from batsim.market.offers import ThermalBlock
 from batsim.types import FloatArray
 
@@ -42,27 +43,10 @@ class ThermalSupply:
     blocks: tuple[ThermalBlock, ...]
 
 
-def calibration_year(hourly: pd.DataFrame, data: DataConfig) -> pd.DataFrame:
-    """Return the hours of the calibration year.
-
-    Parameters
-    ----------
-    hourly : pandas.DataFrame
-        Hourly inputs indexed by hour start.
-    data : DataConfig
-        Data period.
-    """
-    hours = pd.DatetimeIndex(hourly.index)
-    keep = (hours >= pd.Timestamp(data.period_start)) & (
-        hours < pd.Timestamp(data.calibration_end)
-    )
-    return hourly.loc[keep]
-
-
 def calibrate_thermal_supply(
     hourly: pd.DataFrame, data: DataConfig, supply: ThermalSupplyConfig
 ) -> ThermalSupply:
-    """Build the thermal offer stack from the calibration year.
+    """Build the thermal offer stack from the data period.
 
     Parameters
     ----------
@@ -77,17 +61,17 @@ def calibrate_thermal_supply(
     -------
     ThermalSupply
     """
-    year = calibration_year(hourly, data)
-    load = thermal_net_load(year)
+    period = data_period(hourly, data)
+    load = thermal_net_load(period)
     fit = fit_price_curve(
-        year["price_aud_per_mwh"],
+        period["price_aud_per_mwh"],
         load,
         supply.curve_form,
         supply.curve_segments,
     )
     level = float(fit.day_effects.mean())
     must_run = float(
-        year["thermal_dispatch_mw"].quantile(supply.must_run_quantile)
+        period["thermal_dispatch_mw"].quantile(supply.must_run_quantile)
     )
     top = float(load.max())
     if not must_run < min(top, supply.capacity_mw):

@@ -8,10 +8,16 @@ market 2025, Chapter 2: National Electricity Market, Box 2.1).
 
 Must-run generation (output that has to stay online for system
 security) is dispatched before the auction and never sets the price.
-Besides fixed demand, participants such as batteries can bid to buy
-electricity. A bid is served only if the price does not exceed it.
-Fixed demand is served before any bid. If supply is short, unserved
-demand sets the price at the market price cap.
+Besides fixed demand, participants such as batteries and the
+interconnector can bid to buy electricity. A bid is served only if the
+price does not exceed it. Fixed demand is served before any bid. If
+supply is short, unserved demand sets the price at the market price
+cap.
+
+Demand is operational demand, net of rooftop solar, and can be
+negative. Must-run output beyond demand is a surplus that has to be
+sold to the bids before any offer; what no bid takes is spilled
+(rooftop solar first, then must-run output).
 """
 
 from __future__ import annotations
@@ -42,6 +48,9 @@ class ClearingResult:
         Accepted quantity of each bid, MW, in the order of the bids.
     unserved_demand_mw : float
         Fixed demand that could not be served, MW.
+    rooftop_spill_mw : float
+        Surplus from negative demand (rooftop solar) that no bid took,
+        MW.
     """
 
     price_aud_per_mwh: float
@@ -49,6 +58,7 @@ class ClearingResult:
     offer_dispatch_mw: FloatArray
     bid_dispatch_mw: FloatArray
     unserved_demand_mw: float
+    rooftop_spill_mw: float
 
 
 def clear_market(
@@ -68,10 +78,13 @@ def clear_market(
     Parameters
     ----------
     demand_mw : float
-        Fixed demand that must be served if possible, MW.
+        Fixed demand that must be served if possible, MW. Negative
+        demand is a fixed surplus, like must-run output beyond
+        demand.
     must_run_mw : float
         Generation that runs regardless of price, MW. It serves demand
-        first; only if it exceeds demand is it cut back.
+        first; any surplus is sold to the bids first and otherwise cut
+        back.
     offers : PriceSteps
         Offers to sell, priced between the floor and the cap.
     bids : PriceSteps
@@ -100,14 +113,18 @@ def clear_market(
         price_floor_aud_per_mwh,
         price_cap_aud_per_mwh,
     )
-    supply_prices, supply_group = np.unique(
+    offer_prices, offer_group = np.unique(
         offers.prices_aud_per_mwh, return_inverse=True
     )
-    supply_totals = np.bincount(
-        supply_group,
+    offer_totals = np.bincount(
+        offer_group,
         weights=offers.quantities_mw,
-        minlength=len(supply_prices),
+        minlength=len(offer_prices),
     )
+    # Supply side, cheapest first; a fixed surplus comes before offers.
+    surplus = max(must_run_mw - demand_mw, 0.0)
+    supply_prices = np.concatenate([[price_floor_aud_per_mwh], offer_prices])
+    supply_totals = np.concatenate([[surplus], offer_totals])
     bid_prices_ascending, bid_group = np.unique(
         bids.prices_aud_per_mwh, return_inverse=True
     )
@@ -120,8 +137,7 @@ def clear_market(
     demand_prices = np.concatenate(
         [[price_cap_aud_per_mwh], bid_prices_ascending[::-1]]
     )
-    must_run_dispatch = min(must_run_mw, demand_mw)
-    residual_demand = demand_mw - must_run_dispatch
+    residual_demand = max(demand_mw - must_run_mw, 0.0)
     demand_totals = np.concatenate([[residual_demand], bid_totals[::-1]])
 
     supply_accepted, demand_accepted = _match(
@@ -137,8 +153,12 @@ def clear_market(
         price_floor_aud_per_mwh,
         price_cap_aud_per_mwh,
     )
+    spilled = surplus - supply_accepted[0]
+    rooftop_surplus = max(-demand_mw, 0.0)
+    rooftop_spill = min(spilled, rooftop_surplus)
+    must_run_dispatch = must_run_mw - (spilled - rooftop_spill)
     offer_dispatch = _share_out(
-        supply_accepted, supply_totals, supply_group, offers.quantities_mw
+        supply_accepted[1:], offer_totals, offer_group, offers.quantities_mw
     )
     bid_accepted = demand_accepted[1:][::-1]
     bid_dispatch = _share_out(
@@ -150,6 +170,7 @@ def clear_market(
         offer_dispatch_mw=offer_dispatch,
         bid_dispatch_mw=bid_dispatch,
         unserved_demand_mw=float(residual_demand - demand_accepted[0]),
+        rooftop_spill_mw=float(rooftop_spill),
     )
 
 
@@ -162,8 +183,8 @@ def _check_inputs(
     price_cap: float,
 ) -> None:
     """Reject inputs the clearing cannot handle."""
-    if demand_mw < 0 or must_run_mw < 0:
-        raise ValueError("demand and must-run output must be non-negative")
+    if must_run_mw < 0:
+        raise ValueError("must-run output must be non-negative")
     if price_floor >= price_cap:
         raise ValueError("price floor must be below price cap")
     for name, steps in (("offer", offers), ("bid", bids)):

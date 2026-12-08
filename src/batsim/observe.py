@@ -1,12 +1,13 @@
 """Information firewall between the simulation and the estimators.
 
 The estimators may only use what an analyst of the real market could
-observe. In the NEM this includes prices, demand, per-unit output
-(including each battery's charging and discharging), wind and solar
-availability, installed capacity and the offers every participant
-submitted. It excludes anything internal to the simulation: the
-batteries' plans and price expectations, random seeds and every
-counterfactual outcome.
+observe. In the NEM this includes prices (also in the neighbouring
+region), demand, interconnector flows, per-unit output (including each
+battery's charging and discharging), wind and solar availability,
+installed capacity and the offers every participant submitted. It
+excludes anything internal to the simulation: the batteries' plans
+and price expectations, random seeds, the historical days the inputs
+were drawn from, and every counterfactual outcome.
 
 ``observe`` is the only route from a simulation result to the
 estimators. Everything it returns is a read-only copy.
@@ -44,6 +45,10 @@ class AnalystData:
         Market price cap in each hour, AUD/MWh.
     demand_mw : numpy.ndarray of float
         Demand, MW.
+    neighbour_price_aud_per_mwh : numpy.ndarray of float
+        Price in the neighbouring region, AUD/MWh.
+    import_mw, export_mw : numpy.ndarray of float
+        Imports from and exports to the neighbouring region, MW.
     wind_available_mw, solar_available_mw : numpy.ndarray of float
         Wind and solar output that could have been generated, MW.
     wind_dispatch_mw, solar_dispatch_mw : numpy.ndarray of float
@@ -62,7 +67,8 @@ class AnalystData:
     offers : tuple of PriceSteps
         All offers to sell submitted in each hour, batteries included.
     bids : tuple of PriceSteps
-        All bids to buy submitted in each hour (battery charging).
+        All bids to buy submitted in each hour (battery charging and
+        exports).
     """
 
     timestamps: npt.NDArray[np.datetime64]
@@ -70,6 +76,9 @@ class AnalystData:
     price_floor_aud_per_mwh: float
     price_cap_aud_per_mwh: FloatArray
     demand_mw: FloatArray
+    neighbour_price_aud_per_mwh: FloatArray
+    import_mw: FloatArray
+    export_mw: FloatArray
     wind_available_mw: FloatArray
     solar_available_mw: FloatArray
     wind_dispatch_mw: FloatArray
@@ -132,6 +141,11 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
         price_floor_aud_per_mwh=config.market.price_floor_aud_per_mwh,
         price_cap_aud_per_mwh=_frozen(result.price_cap_aud_per_mwh),
         demand_mw=_frozen(inputs.demand_mw),
+        neighbour_price_aud_per_mwh=_frozen(
+            inputs.neighbour_price_aud_per_mwh
+        ),
+        import_mw=_frozen(result.import_mw),
+        export_mw=_frozen(result.export_mw),
         wind_available_mw=_frozen(inputs.wind_available_mw),
         solar_available_mw=_frozen(inputs.solar_available_mw),
         wind_dispatch_mw=_frozen(result.wind_dispatch_mw),

@@ -86,10 +86,42 @@ def test_must_run_not_cut_when_floor_offers_exceed_demand() -> None:
     np.testing.assert_allclose(result.offer_dispatch_mw, [500.0])
 
 
-def test_must_run_above_demand_is_cut_back() -> None:
+def test_must_run_above_demand_is_cut_back_without_bids() -> None:
     result = _clear(80.0, _steps([10.0], [50.0]), must_run=100.0)
     assert result.must_run_dispatch_mw == 80.0
     assert result.offer_dispatch_mw[0] == 0.0
+    assert result.price_aud_per_mwh == FLOOR
+
+
+def test_must_run_surplus_sold_to_bids_before_offers() -> None:
+    # 20 MW of must-run beyond demand and a cheap offer both want to
+    # sell to a 50 MW export bid; the surplus goes first.
+    result = _clear(
+        80.0,
+        _steps([-30.0], [100.0]),
+        bids=_steps([40.0], [50.0]),
+        must_run=100.0,
+    )
+    assert result.must_run_dispatch_mw == 100.0
+    assert result.offer_dispatch_mw[0] == pytest.approx(30.0)
+    assert result.bid_dispatch_mw[0] == pytest.approx(50.0)
+    assert result.price_aud_per_mwh == -30.0
+
+
+def test_negative_demand_spills_rooftop_surplus_first() -> None:
+    # Demand of -100 MW is a rooftop surplus; with must-run of 80 MW,
+    # 180 MW must be sold. The bid takes 150 MW, so 30 MW of rooftop
+    # output is spilled and must-run output is untouched.
+    result = _clear(
+        -100.0,
+        _steps([10.0], [50.0]),
+        bids=_steps([5.0], [150.0]),
+        must_run=80.0,
+    )
+    assert result.must_run_dispatch_mw == 80.0
+    assert result.bid_dispatch_mw[0] == pytest.approx(150.0)
+    assert result.unserved_demand_mw == 0.0
+    assert result.rooftop_spill_mw == pytest.approx(30.0)
     assert result.price_aud_per_mwh == FLOOR
 
 
@@ -97,7 +129,7 @@ def test_prices_outside_limits_rejected() -> None:
     with pytest.raises(ValueError, match="within floor and cap"):
         _clear(10.0, _steps([CAP + 1.0], [10.0]))
     with pytest.raises(ValueError, match="non-negative"):
-        _clear(-1.0, _steps([10.0], [10.0]))
+        _clear(10.0, _steps([10.0], [10.0]), must_run=-1.0)
 
 
 def _clear_by_linear_program(

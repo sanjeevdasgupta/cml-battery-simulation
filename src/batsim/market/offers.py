@@ -19,6 +19,7 @@ from batsim.types import FloatArray, StrArray
 
 WIND = "wind"
 SOLAR = "solar"
+INTERCONNECTOR = "interconnector"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -205,10 +206,12 @@ def battery_steps(
     price_floor_aud_per_mwh: float,
     price_cap_aud_per_mwh: float,
 ) -> tuple[PriceSteps, PriceSteps]:
-    """Submit planned battery operation so that it is always accepted.
+    """Submit planned battery operation as a price taker.
 
     Discharging is offered at the price floor and charging is bid at
-    the price cap, so the batteries act as price takers.
+    the price cap, so the plan is accepted unless the price reaches
+    the floor or the cap, where it shares pro rata with other steps at
+    that price.
 
     Parameters
     ----------
@@ -236,6 +239,81 @@ def battery_steps(
         np.full(len(owners), price_cap_aud_per_mwh),
         np.array(charge_mw, dtype=np.float64),
         owners.copy(),
+    )
+    return offers, bids
+
+
+@dataclasses.dataclass(frozen=True)
+class InterconnectorLink:
+    """Trade with the neighbouring region over one aggregated link.
+
+    Attributes
+    ----------
+    import_limit_mw, export_limit_mw : float
+        Largest import into and export out of the region, MW.
+    import_margin_aud_per_mwh : float
+        Amount by which the regional price must exceed the
+        neighbour's price for electricity to be imported, AUD/MWh.
+    export_margin_aud_per_mwh : float
+        Amount by which the regional price must fall below the
+        neighbour's price for electricity to be exported, AUD/MWh.
+    """
+
+    import_limit_mw: float
+    export_limit_mw: float
+    import_margin_aud_per_mwh: float
+    export_margin_aud_per_mwh: float
+
+    def __post_init__(self) -> None:
+        """Check that the limits are non-negative."""
+        if self.import_limit_mw < 0 or self.export_limit_mw < 0:
+            raise ValueError("interconnector limits must be non-negative")
+
+
+def interconnector_steps(
+    link: InterconnectorLink,
+    neighbour_price_aud_per_mwh: float,
+    price_floor_aud_per_mwh: float,
+    price_cap_aud_per_mwh: float,
+) -> tuple[PriceSteps, PriceSteps]:
+    """Offer imports and bid for exports at the neighbour's price.
+
+    Imports are offered at the neighbour's price plus the import
+    margin, up to the import limit, and exports are bid at the
+    neighbour's price minus the export margin, up to the export limit.
+    Both prices are kept within the price floor and cap.
+
+    Parameters
+    ----------
+    link : InterconnectorLink
+        Limits and price margins of the link.
+    neighbour_price_aud_per_mwh : float
+        Neighbouring region's price this hour, AUD/MWh.
+    price_floor_aud_per_mwh, price_cap_aud_per_mwh : float
+        Market price floor and cap this hour, AUD/MWh.
+
+    Returns
+    -------
+    offers : PriceSteps
+        One import offer.
+    bids : PriceSteps
+        One export bid.
+    """
+    limits = (price_floor_aud_per_mwh, price_cap_aud_per_mwh)
+    owner = np.array([INTERCONNECTOR], dtype=np.str_)
+    import_price = np.clip(
+        neighbour_price_aud_per_mwh + link.import_margin_aud_per_mwh, *limits
+    )
+    export_price = np.clip(
+        neighbour_price_aud_per_mwh - link.export_margin_aud_per_mwh, *limits
+    )
+    offers = PriceSteps(
+        np.array([import_price]), np.array([link.import_limit_mw]), owner
+    )
+    bids = PriceSteps(
+        np.array([export_price]),
+        np.array([link.export_limit_mw]),
+        owner.copy(),
     )
     return offers, bids
 

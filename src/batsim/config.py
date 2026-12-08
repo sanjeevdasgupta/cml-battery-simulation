@@ -23,18 +23,20 @@ from batsim.calibration.supply_curve import CURVE_FORMS
 
 @dataclasses.dataclass(frozen=True)
 class SimulationConfig:
-    """Time settings of one simulated period.
+    """Length and resampling of one simulated period.
 
     Attributes
     ----------
-    n_hours : int
-        Number of hourly time steps.
-    start : str
-        Start of the period in ISO format, NEM time (AEST, UTC+10).
+    n_days : int
+        Number of consecutive simulated days. Each period starts on a
+        random date within the data period.
+    window_days : int
+        Each simulated day is drawn from historical days at most this
+        many days earlier or later in the year.
     """
 
-    n_hours: int
-    start: str
+    n_days: int
+    window_days: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -144,7 +146,7 @@ class ThermalSupplyConfig:
         block for each segment above the must-run output, for every
         form.
     must_run_quantile : float
-        Quantile of observed thermal output in the calibration year
+        Quantile of observed thermal output in the data period
         that is taken as must-run output.
     capacity_mw : float
         Total thermal generation capacity, MW.
@@ -160,6 +162,23 @@ class ThermalSupplyConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class InterconnectorConfig:
+    """How the link to the neighbouring region is calibrated to data.
+
+    Attributes
+    ----------
+    unconstrained_share : float
+        Flows below this share of the limit in their direction count
+        as unconstrained when estimating the price margins.
+    limit_scale : float
+        Factor applied to the estimated import and export limits.
+    """
+
+    unconstrained_share: float
+    limit_scale: float
+
+
+@dataclasses.dataclass(frozen=True)
 class DataConfig:
     """Historical data used for calibration and as resampled inputs.
 
@@ -171,9 +190,6 @@ class DataConfig:
         Region connected to it by interconnectors.
     period_start : str
         First day of the data period, ISO date, inclusive.
-    calibration_end : str
-        First day after the calibration year, ISO date. Data from here
-        to ``period_end`` are used for validation.
     period_end : str
         First day after the data period, ISO date, exclusive.
     offer_sample_months : tuple of str
@@ -193,106 +209,12 @@ class DataConfig:
     region: str
     neighbour_region: str
     period_start: str
-    calibration_end: str
     period_end: str
     offer_sample_months: tuple[str, ...]
     offer_check_month: str
     raw_folder: str
     processed_folder: str
     registration_file: str
-
-
-@dataclasses.dataclass(frozen=True)
-class DemandProfile:
-    """Parameters of synthetic hourly demand.
-
-    Demand follows a daily cosine around its mean, plus normal noise.
-
-    Attributes
-    ----------
-    mean_mw : float
-        Average demand, MW.
-    daily_amplitude_share : float
-        Daily swing as a share of the mean, between 0 and 1.
-    peak_hour : int
-        Hour of the day (0 to 23) at which demand peaks.
-    noise_sd_mw : float
-        Standard deviation of hourly noise, MW.
-    """
-
-    mean_mw: float
-    daily_amplitude_share: float
-    peak_hour: int
-    noise_sd_mw: float
-
-
-@dataclasses.dataclass(frozen=True)
-class WindProfile:
-    """Parameters of synthetic hourly wind availability.
-
-    The capacity factor follows a first-order autoregressive process
-    around its mean, cut off at 0 and 1.
-
-    Attributes
-    ----------
-    capacity_mw : float
-        Installed wind capacity, MW.
-    mean_capacity_factor : float
-        Long-run mean capacity factor, between 0 and 1.
-    persistence : float
-        Autocorrelation of the capacity factor from one hour to the
-        next, between 0 and 1 (excluding 1).
-    noise_sd : float
-        Standard deviation of the hourly shock to the capacity factor.
-    """
-
-    capacity_mw: float
-    mean_capacity_factor: float
-    persistence: float
-    noise_sd: float
-
-
-@dataclasses.dataclass(frozen=True)
-class SolarProfile:
-    """Parameters of synthetic hourly solar availability.
-
-    Output follows a half-sine between sunrise and sunset, scaled by a
-    random clearness factor drawn once per day.
-
-    Attributes
-    ----------
-    capacity_mw : float
-        Installed utility-scale solar capacity, MW.
-    sunrise_hour, sunset_hour : float
-        Hours of the day at which output starts and ends.
-    min_daily_clearness : float
-        Lowest daily clearness factor, between 0 and 1. Each day's
-        factor is drawn uniformly between this value and 1.
-    """
-
-    capacity_mw: float
-    sunrise_hour: float
-    sunset_hour: float
-    min_daily_clearness: float
-
-
-@dataclasses.dataclass(frozen=True)
-class SyntheticInputsConfig:
-    """Parameters of the synthetic demand, wind and solar series.
-
-    Attributes
-    ----------
-    demand : DemandProfile
-        Synthetic demand.
-    wind : WindProfile
-        Synthetic wind availability.
-    solar : SolarProfile
-        Synthetic solar availability.
-    """
-
-    demand: DemandProfile
-    wind: WindProfile
-    solar: SolarProfile
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,10 +376,10 @@ class SimConfig:
         Price limits.
     data : DataConfig
         Historical data used for calibration and as inputs.
-    synthetic_inputs : SyntheticInputsConfig
-        Synthetic demand, wind and solar series.
     thermal_supply : ThermalSupplyConfig
         Calibration of the thermal offer stack.
+    interconnector : InterconnectorConfig
+        Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
         Wind and solar offer behaviour.
     batteries : tuple of BatteryConfig
@@ -473,8 +395,8 @@ class SimConfig:
     simulation: SimulationConfig
     market: MarketConfig
     data: DataConfig
-    synthetic_inputs: SyntheticInputsConfig
     thermal_supply: ThermalSupplyConfig
+    interconnector: InterconnectorConfig
     renewables: RenewableConfig
     batteries: tuple[BatteryConfig, ...]
     battery_optimiser: BatteryOptimiserConfig
@@ -483,10 +405,10 @@ class SimConfig:
 
     def __post_init__(self) -> None:
         """Reject values that would make the simulation meaningless."""
-        _require(self.simulation.n_hours > 0, "n_hours must be positive")
+        _require(self.simulation.n_days > 0, "n_days must be positive")
         _require(
-            _is_iso_datetime(self.simulation.start),
-            "simulation.start must be an ISO date and time",
+            0 <= self.simulation.window_days < 183,
+            "window_days must be between 0 and 182",
         )
         caps = self.market.price_caps
         _require(len(caps) > 0, "at least one price cap is needed")
@@ -506,17 +428,23 @@ class SimConfig:
             "price caps must be in strictly increasing date order",
         )
         _require(
-            datetime.datetime.fromisoformat(self.simulation.start).date()
-            >= starts[0],
-            "simulation starts before the first price cap period",
+            datetime.date.fromisoformat(self.data.period_start) >= starts[0],
+            "the data period starts before the first price cap period",
         )
         _require(
             0.0 <= self.renewables.floor_share <= 1.0,
             "renewables.floor_share must be between 0 and 1",
         )
         self._check_data()
-        self._check_synthetic_inputs()
         self._check_thermal_supply()
+        _require(
+            0.0 < self.interconnector.unconstrained_share < 1.0,
+            "interconnector.unconstrained_share must be in (0, 1)",
+        )
+        _require(
+            self.interconnector.limit_scale >= 0,
+            "interconnector.limit_scale must be non-negative",
+        )
         for battery in self.batteries:
             _require(battery.power_mw > 0, f"{battery.name}: power <= 0")
             _require(battery.energy_mwh > 0, f"{battery.name}: energy <= 0")
@@ -563,15 +491,16 @@ class SimConfig:
     def _check_data(self) -> None:
         """Reject an inconsistent data period."""
         data = self.data
-        dates = (data.period_start, data.calibration_end, data.period_end)
+        dates = (data.period_start, data.period_end)
         _require(
             all(_is_iso_date(value) for value in dates),
             "data period dates must be ISO dates",
         )
-        start, middle, end = (datetime.date.fromisoformat(d) for d in dates)
+        start, end = (datetime.date.fromisoformat(d) for d in dates)
+        _require(start < end, "need period_start < period_end")
         _require(
-            start < middle < end,
-            "need period_start < calibration_end < period_end",
+            (end - start).days >= self.simulation.n_days,
+            "the data period is shorter than a simulated period",
         )
         for month in (*data.offer_sample_months, data.offer_check_month):
             _require(
@@ -597,38 +526,6 @@ class SimConfig:
         )
         _require(supply.capacity_mw > 0, "thermal capacity_mw must be > 0")
         _require(supply.offer_steps >= 1, "offer_steps must be >= 1")
-
-    def _check_synthetic_inputs(self) -> None:
-        """Reject impossible synthetic input parameters."""
-        demand = self.synthetic_inputs.demand
-        wind = self.synthetic_inputs.wind
-        solar = self.synthetic_inputs.solar
-        _require(demand.mean_mw > 0, "demand.mean_mw must be positive")
-        _require(
-            0.0 <= demand.daily_amplitude_share < 1.0,
-            "demand.daily_amplitude_share must be in [0, 1)",
-        )
-        _require(0 <= demand.peak_hour <= 23, "demand.peak_hour: 0 to 23")
-        _require(demand.noise_sd_mw >= 0, "demand.noise_sd_mw < 0")
-        _require(wind.capacity_mw >= 0, "wind.capacity_mw < 0")
-        _require(
-            0.0 <= wind.mean_capacity_factor <= 1.0,
-            "wind.mean_capacity_factor must be in [0, 1]",
-        )
-        _require(
-            0.0 <= wind.persistence < 1.0,
-            "wind.persistence must be in [0, 1)",
-        )
-        _require(wind.noise_sd >= 0, "wind.noise_sd < 0")
-        _require(solar.capacity_mw >= 0, "solar.capacity_mw < 0")
-        _require(
-            0.0 <= solar.sunrise_hour < solar.sunset_hour <= 24.0,
-            "need 0 <= sunrise_hour < sunset_hour <= 24",
-        )
-        _require(
-            0.0 <= solar.min_daily_clearness <= 1.0,
-            "solar.min_daily_clearness must be in [0, 1]",
-        )
 
 
 class ConfigError(ValueError):
@@ -664,15 +561,6 @@ def _is_iso_date(value: str) -> bool:
     """Return whether ``value`` is a date in ISO format."""
     try:
         datetime.date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _is_iso_datetime(value: str) -> bool:
-    """Return whether ``value`` is a date and time in ISO format."""
-    try:
-        datetime.datetime.fromisoformat(value)
     except ValueError:
         return False
     return True

@@ -148,6 +148,23 @@ def read_hourly_inputs(data: DataConfig, project_root: Path) -> pd.DataFrame:
     )
 
 
+def data_period(hourly: pd.DataFrame, data: DataConfig) -> pd.DataFrame:
+    """Return the hours of the data period.
+
+    Parameters
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs indexed by hour start.
+    data : DataConfig
+        Data period.
+    """
+    hours = pd.DatetimeIndex(hourly.index)
+    keep = (hours >= pd.Timestamp(data.period_start)) & (
+        hours < pd.Timestamp(data.period_end)
+    )
+    return hourly.loc[keep]
+
+
 def load_registration(path: Path) -> pd.DataFrame:
     """Read the production units sheet of AEMO's registration list.
 

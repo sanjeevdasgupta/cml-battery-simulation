@@ -2,15 +2,20 @@
 
 One run proceeds in three steps:
 
-1. Build every participant's offers from the exogenous inputs: the
-   calibrated thermal offer stack, wind and solar in two price steps,
-   and the thermal fleet's must-run output.
+1. Draw the period's inputs from historical days, and build every
+   participant's offers and bids from them: the calibrated thermal
+   offer stack, wind and solar in two price steps, imports and exports
+   priced at the neighbour's price, and the thermal fleet's must-run
+   output.
 2. Each battery plans its schedule. It takes prices as given and
    foresees perfectly the prices the market would clear at without
    any battery.
-3. The batteries submit their planned quantities so that they are
-   always accepted (charging bid at the price cap, discharging offered
-   at the price floor), and the market is cleared hour by hour.
+3. The batteries submit their planned quantities as price takers
+   (charging bid at the price cap, discharging offered at the price
+   floor), and the market is cleared hour by hour. The plan is
+   accepted in full except when the price falls to the floor (or rises
+   to the cap), where it shares pro rata with other offers (or bids)
+   at that price.
 
 The result keeps every offer and bid that was submitted, so that the
 same market can be cleared again without batteries.
@@ -26,13 +31,15 @@ import numpy as np
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.inputs.synthetic import ExogenousInputs, generate_synthetic_inputs
+from batsim.inputs.days import ExogenousInputs, InputDays, draw_inputs
 from batsim.market.offers import (
+    INTERCONNECTOR,
     SOLAR,
     WIND,
     PriceSteps,
     battery_steps,
     combine,
+    interconnector_steps,
     renewable_offers,
     thermal_offers,
 )
@@ -87,9 +94,11 @@ class SimResult:
     Attributes
     ----------
     inputs : ExogenousInputs
-        Demand, wind and solar availability used in the run.
+        Demand, wind and solar availability and the neighbour's price
+        used in the run.
     offers, bids : tuple of PriceSteps
-        All offers and bids submitted in each hour, batteries included.
+        All offers and bids submitted in each hour, batteries and the
+        interconnector included.
     must_run_mw : float
         Thermal output that runs regardless of price, MW.
     battery_plan : BatteryOperation
@@ -105,8 +114,13 @@ class SimResult:
     battery_charge_mw, battery_discharge_mw : numpy.ndarray of float
         Dispatched charging and discharging, MW, one column per
         battery.
+    import_mw, export_mw : numpy.ndarray of float
+        Imports from and exports to the neighbouring region, MW.
     unserved_demand_mw : numpy.ndarray of float
         Demand that could not be served, MW.
+    rooftop_spill_mw : numpy.ndarray of float
+        Rooftop solar surplus (negative demand) that could not be
+        sold, MW.
     """
 
     inputs: ExogenousInputs
@@ -121,7 +135,10 @@ class SimResult:
     thermal_dispatch_mw: FloatArray
     battery_charge_mw: FloatArray
     battery_discharge_mw: FloatArray
+    import_mw: FloatArray
+    export_mw: FloatArray
     unserved_demand_mw: FloatArray
+    rooftop_spill_mw: FloatArray
 
     def __post_init__(self) -> None:
         """Make the result arrays read-only."""
@@ -133,7 +150,10 @@ class SimResult:
             self.thermal_dispatch_mw,
             self.battery_charge_mw,
             self.battery_discharge_mw,
+            self.import_mw,
+            self.export_mw,
             self.unserved_demand_mw,
+            self.rooftop_spill_mw,
         ):
             values.flags.writeable = False
 
@@ -156,7 +176,10 @@ class SimResult:
 
 
 def run_simulation(
-    config: SimConfig, market: CalibratedMarket, seeds: SeedBundle
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    seeds: SeedBundle,
 ) -> SimResult:
     """Simulate the market with the configured battery fleet.
 
@@ -166,6 +189,8 @@ def run_simulation(
         Simulation configuration.
     market : CalibratedMarket
         Calibrated market components.
+    days : InputDays
+        Historical days the inputs are drawn from.
     seeds : SeedBundle
         Random streams of the replication.
 
@@ -174,11 +199,21 @@ def run_simulation(
     SimResult
         Hourly prices, dispatch and the offers and bids submitted.
     """
-    inputs = generate_synthetic_inputs(config, seeds.weather)
-    offers = build_offers(config, market, inputs)
+    inputs = draw_inputs(
+        days,
+        config.simulation.n_days,
+        config.simulation.window_days,
+        seeds.weather,
+    )
+    offers, bids = build_offers_and_bids(config, market, inputs)
     must_run = market.thermal.must_run_mw
     without_batteries = clear_period(
-        config, inputs, offers, must_run, BatteryOperation.none(len(offers))
+        config,
+        inputs,
+        offers,
+        bids,
+        must_run,
+        BatteryOperation.none(inputs.n_hours),
     )
     schedules = [
         optimise_schedule(
@@ -191,13 +226,13 @@ def run_simulation(
     plan = BatteryOperation.from_schedules(
         [battery.name for battery in config.batteries], schedules
     )
-    return clear_period(config, inputs, offers, must_run, plan)
+    return clear_period(config, inputs, offers, bids, must_run, plan)
 
 
-def build_offers(
+def build_offers_and_bids(
     config: SimConfig, market: CalibratedMarket, inputs: ExogenousInputs
-) -> tuple[PriceSteps, ...]:
-    """Return the offers of all non-battery participants for each hour.
+) -> tuple[tuple[PriceSteps, ...], tuple[PriceSteps, ...]]:
+    """Return the offers and bids of all non-battery participants.
 
     Parameters
     ----------
@@ -206,34 +241,45 @@ def build_offers(
     market : CalibratedMarket
         Calibrated market components.
     inputs : ExogenousInputs
-        Hourly wind and solar availability.
+        Hourly wind and solar availability and neighbour's price.
 
     Returns
     -------
-    tuple of PriceSteps
-        One stack of thermal, wind and solar offers per hour.
+    offers : tuple of PriceSteps
+        Thermal, wind, solar and import offers, one stack per hour.
+    bids : tuple of PriceSteps
+        The export bid, one per hour.
     """
     thermal = thermal_offers(
         market.thermal.blocks, config.thermal_supply.offer_steps
     )
     floor = config.market.price_floor_aud_per_mwh
-    return tuple(
-        combine(
-            [
-                thermal,
-                renewable_offers(wind, solar, config.renewables, floor),
-            ]
+    caps = config.market.price_cap_series(inputs.timestamps)
+    offers = []
+    bids = []
+    for hour in range(inputs.n_hours):
+        imports, exports = interconnector_steps(
+            market.interconnector,
+            float(inputs.neighbour_price_aud_per_mwh[hour]),
+            floor,
+            float(caps[hour]),
         )
-        for wind, solar in zip(
-            inputs.wind_available_mw, inputs.solar_available_mw, strict=True
+        renewables = renewable_offers(
+            float(inputs.wind_available_mw[hour]),
+            float(inputs.solar_available_mw[hour]),
+            config.renewables,
+            floor,
         )
-    )
+        offers.append(combine([thermal, renewables, imports]))
+        bids.append(exports)
+    return tuple(offers), tuple(bids)
 
 
 def clear_period(
     config: SimConfig,
     inputs: ExogenousInputs,
     offers: Sequence[PriceSteps],
+    bids: Sequence[PriceSteps],
     must_run_mw: float,
     battery_plan: BatteryOperation,
 ) -> SimResult:
@@ -245,8 +291,9 @@ def clear_period(
         Simulation configuration (price limits).
     inputs : ExogenousInputs
         Hourly demand and renewable availability.
-    offers : sequence of PriceSteps
-        Offers of all non-battery participants, one stack per hour.
+    offers, bids : sequence of PriceSteps
+        Offers and bids of all non-battery participants, one stack per
+        hour.
     must_run_mw : float
         Thermal output that runs regardless of price, MW.
     battery_plan : BatteryOperation
@@ -262,7 +309,7 @@ def clear_period(
     names = battery_plan.names
     all_offers = []
     all_bids = []
-    for hour, stack in enumerate(offers):
+    for hour, (stack, bid_stack) in enumerate(zip(offers, bids, strict=True)):
         battery_offers, battery_bids = battery_steps(
             names,
             battery_plan.charge_mw[hour],
@@ -271,18 +318,21 @@ def clear_period(
             float(caps[hour]),
         )
         all_offers.append(combine([stack, battery_offers]))
-        all_bids.append(battery_bids)
+        all_bids.append(combine([bid_stack, battery_bids]))
     cleared = clear_hours(
         inputs.demand_mw, must_run_mw, all_offers, all_bids, floor, caps
     )
     renewables = cleared.offer_dispatch_by([WIND, SOLAR])
     discharge = cleared.offer_dispatch_by(names)
+    imports = cleared.offer_dispatch_by([INTERCONNECTOR])[:, 0]
+    exports = cleared.bid_dispatch_by([INTERCONNECTOR])[:, 0]
     total_offered = np.array([d.sum() for d in cleared.offer_dispatch_mw])
     thermal = (
         cleared.must_run_dispatch_mw
         + total_offered
         - renewables.sum(axis=1)
         - discharge.sum(axis=1)
+        - imports
     )
     return SimResult(
         inputs=inputs,
@@ -297,5 +347,8 @@ def clear_period(
         thermal_dispatch_mw=thermal,
         battery_charge_mw=cleared.bid_dispatch_by(names),
         battery_discharge_mw=discharge,
+        import_mw=imports,
+        export_mw=exports,
         unserved_demand_mw=cleared.unserved_demand_mw,
+        rooftop_spill_mw=cleared.rooftop_spill_mw,
     )

@@ -23,3 +23,6 @@ results/
 
 # OS
 .DS_Store
+
+# Files set aside for manual deletion
+0 Bin/

@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -6,6 +8,7 @@ from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.naive import NaiveRegression
+from batsim.inputs.days import InputDays
 from batsim.market.offers import PriceSteps
 from batsim.observe import AnalystData, observe
 from batsim.outcomes import MEAN_PRICE, OUTCOMES, hourly_outcome
@@ -14,6 +17,14 @@ from batsim.simulate import run_simulation
 
 FLOOR = -1000.0
 CAP = 17500.0
+
+
+@pytest.fixture(scope="module")
+def config(config: SimConfig) -> SimConfig:
+    """The base configuration with one-week periods, to keep tests fast."""
+    return dataclasses.replace(
+        config, simulation=dataclasses.replace(config.simulation, n_days=7)
+    )
 
 
 def _steps(
@@ -40,6 +51,9 @@ def _toy_data(
         price_floor_aud_per_mwh=FLOOR,
         price_cap_aud_per_mwh=np.full(n, CAP),
         demand_mw=residual_demand if demand is None else demand,
+        neighbour_price_aud_per_mwh=zeros,
+        import_mw=zeros,
+        export_mw=zeros,
         wind_available_mw=zeros,
         solar_available_mw=zeros,
         wind_dispatch_mw=zeros,
@@ -97,11 +111,11 @@ def test_bid_based_on_hand_example() -> None:
 
 @pytest.mark.parametrize("outcome", OUTCOMES)
 def test_bid_based_matches_true_short_run_effect(
-    config: SimConfig, market: CalibratedMarket, outcome: str
+    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
 ) -> None:
     # With fixed offers, re-clearing the observed bids reproduces the
     # simulation's own counterfactual exactly.
-    factual = run_simulation(config, market, SeedBundle.from_seed(8))
+    factual = run_simulation(config, market, days, SeedBundle.from_seed(8))
     counterfactual = short_run_counterfactual(factual, config)
     truth = float(
         (
@@ -123,10 +137,10 @@ def test_bid_based_matches_true_short_run_effect(
 
 @pytest.mark.parametrize("outcome", OUTCOMES)
 def test_naive_regression_runs_on_simulated_data(
-    config: SimConfig, market: CalibratedMarket, outcome: str
+    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
 ) -> None:
     data = observe(
-        run_simulation(config, market, SeedBundle.from_seed(8)), config
+        run_simulation(config, market, days, SeedBundle.from_seed(8)), config
     )
     settings = config.estimators
     result = NaiveRegression(

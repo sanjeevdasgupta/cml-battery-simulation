@@ -1,0 +1,212 @@
+"""Hourly inputs resampled from historical days.
+
+Each simulated period covers a run of consecutive calendar days that
+starts on a random date within the data period. For every simulated
+day a historical day is drawn from the same time of year (within a
+window of days either side, from any year in the data) and all of its
+hourly series are carried over together. Resampling whole days keeps
+the dependence within each day, as in the block bootstrap for
+dependent data (Künsch, 1989, The jackknife and the bootstrap for
+general stationary observations, Annals of Statistics 17(3),
+1217-1241, https://doi.org/10.1214/aos/1176347265); drawing from the
+same time of year keeps the seasonal pattern.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+
+from batsim.config import DataConfig
+from batsim.data.prepare import data_period
+from batsim.types import FloatArray, IntArray
+
+HOURS_PER_DAY = 24
+DAYS_PER_YEAR = 365
+SERIES = (
+    "demand_mw",
+    "wind_available_mw",
+    "solar_available_mw",
+    "neighbour_price_aud_per_mwh",
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class ExogenousInputs:
+    """Hourly inputs that do not depend on the market outcome.
+
+    All arrays have one entry per hour and are read-only.
+
+    Attributes
+    ----------
+    timestamps : numpy.ndarray of datetime64[h]
+        Start of each simulated hour, NEM time.
+    demand_mw : numpy.ndarray of float
+        Operational demand, net of rooftop solar, MW. Can be negative.
+    wind_available_mw, solar_available_mw : numpy.ndarray of float
+        Wind and utility-scale solar output that could be generated,
+        MW.
+    neighbour_price_aud_per_mwh : numpy.ndarray of float
+        Price in the neighbouring region, AUD/MWh.
+    source_days : numpy.ndarray of datetime64[D]
+        Historical day each simulated day was drawn from.
+    """
+
+    timestamps: npt.NDArray[np.datetime64]
+    demand_mw: FloatArray
+    wind_available_mw: FloatArray
+    solar_available_mw: FloatArray
+    neighbour_price_aud_per_mwh: FloatArray
+    source_days: npt.NDArray[np.datetime64]
+
+    def __post_init__(self) -> None:
+        """Check lengths and signs, then make the arrays read-only."""
+        n_hours = len(self.timestamps)
+        series = (
+            self.demand_mw,
+            self.wind_available_mw,
+            self.solar_available_mw,
+            self.neighbour_price_aud_per_mwh,
+        )
+        if any(len(values) != n_hours for values in series):
+            raise ValueError("all input series must have the same length")
+        if np.any(self.wind_available_mw < 0) or np.any(
+            self.solar_available_mw < 0
+        ):
+            raise ValueError("wind and solar availability must be >= 0")
+        for values in (self.timestamps, *series, self.source_days):
+            values.flags.writeable = False
+
+    @property
+    def n_hours(self) -> int:
+        """Number of hours covered."""
+        return len(self.timestamps)
+
+
+@dataclasses.dataclass(frozen=True)
+class InputDays:
+    """Complete historical days available for resampling.
+
+    Attributes
+    ----------
+    days : numpy.ndarray of datetime64[D]
+        Date of each historical day.
+    values : numpy.ndarray of float
+        Hourly values, shape (days, 24, series), with the series in
+        the order of ``SERIES``.
+    first_start, last_start : numpy.datetime64
+        Earliest and latest date a simulated period may start on.
+    """
+
+    days: npt.NDArray[np.datetime64]
+    values: FloatArray
+    first_start: np.datetime64
+    last_start: np.datetime64
+
+
+def load_input_days(
+    hourly: pd.DataFrame, data: DataConfig, n_days: int
+) -> InputDays:
+    """Collect the complete days of the data period.
+
+    Parameters
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs indexed by hour start.
+    data : DataConfig
+        Data period.
+    n_days : int
+        Length of a simulated period in days; periods must end within
+        the data period.
+
+    Returns
+    -------
+    InputDays
+    """
+    period = data_period(hourly, data)
+    hours = pd.DatetimeIndex(period.index)
+    counts = pd.Series(1, index=hours).groupby(hours.floor("D")).sum()
+    complete = counts.index[counts == HOURS_PER_DAY]
+    keep = hours.floor("D").isin(complete)
+    values = (
+        period.loc[keep, list(SERIES)]
+        .to_numpy(dtype=np.float64)
+        .reshape(len(complete), HOURS_PER_DAY, len(SERIES))
+    )
+    first = np.datetime64(data.period_start, "D")
+    last = np.datetime64(data.period_end, "D") - np.timedelta64(n_days, "D")
+    if last < first:
+        raise ValueError("the data period is shorter than a simulated period")
+    return InputDays(
+        days=complete.to_numpy().astype("datetime64[D]"),
+        values=values,
+        first_start=first,
+        last_start=last,
+    )
+
+
+def draw_inputs(
+    pool: InputDays, n_days: int, window_days: int, rng: np.random.Generator
+) -> ExogenousInputs:
+    """Draw one simulated period of hourly inputs.
+
+    Parameters
+    ----------
+    pool : InputDays
+        Historical days to draw from.
+    n_days : int
+        Number of simulated days.
+    window_days : int
+        A simulated day draws from historical days at most this many
+        days earlier or later in the year.
+    rng : numpy.random.Generator
+        Random stream for the start date and the drawn days.
+
+    Returns
+    -------
+    ExogenousInputs
+    """
+    n_starts = int((pool.last_start - pool.first_start).astype(int)) + 1
+    start = pool.first_start + np.timedelta64(int(rng.integers(n_starts)), "D")
+    dates = start + np.arange(n_days).astype("timedelta64[D]")
+    chosen = np.array(
+        [
+            rng.choice(_same_time_of_year(pool.days, date, window_days))
+            for date in dates
+        ]
+    )
+    values = pool.values[chosen].reshape(n_days * HOURS_PER_DAY, len(SERIES))
+    timestamps = dates.astype("datetime64[h]")[:, None] + np.arange(
+        HOURS_PER_DAY
+    ).astype("timedelta64[h]")
+    return ExogenousInputs(
+        timestamps=timestamps.ravel(),
+        demand_mw=values[:, 0].copy(),
+        wind_available_mw=values[:, 1].copy(),
+        solar_available_mw=values[:, 2].copy(),
+        neighbour_price_aud_per_mwh=values[:, 3].copy(),
+        source_days=pool.days[chosen],
+    )
+
+
+def _same_time_of_year(
+    days: npt.NDArray[np.datetime64], date: np.datetime64, window_days: int
+) -> IntArray:
+    """Return the indices of days within the window around ``date``."""
+    day_of_year = _day_of_year(days)
+    gap = np.abs(day_of_year - _day_of_year(np.array([date]))[0])
+    circular_gap = np.minimum(gap, DAYS_PER_YEAR - gap)
+    candidates = np.flatnonzero(circular_gap <= window_days)
+    if len(candidates) == 0:
+        raise ValueError(f"no historical day within the window of {date}")
+    return candidates
+
+
+def _day_of_year(days: npt.NDArray[np.datetime64]) -> IntArray:
+    """Return the day of the year of each date, starting at 0."""
+    years = days.astype("datetime64[Y]")
+    day: IntArray = (days - years.astype("datetime64[D]")).astype(np.intp)
+    return day

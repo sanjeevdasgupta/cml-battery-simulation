@@ -33,6 +33,8 @@ class PeriodClearing:
         the order of ``offers`` and ``bids``.
     unserved_demand_mw : numpy.ndarray of float
         Demand that could not be served in each hour, MW.
+    rooftop_spill_mw : numpy.ndarray of float
+        Rooftop solar surplus that no bid took in each hour, MW.
     """
 
     offers: tuple[PriceSteps, ...]
@@ -42,6 +44,7 @@ class PeriodClearing:
     offer_dispatch_mw: tuple[FloatArray, ...]
     bid_dispatch_mw: tuple[FloatArray, ...]
     unserved_demand_mw: FloatArray
+    rooftop_spill_mw: FloatArray
 
     def offer_dispatch_by(self, owners: Sequence[str]) -> FloatArray:
         """Return accepted offers per hour for each of ``owners``, MW.
@@ -110,6 +113,7 @@ def clear_hours(
         offer_dispatch_mw=tuple(r.offer_dispatch_mw for r in results),
         bid_dispatch_mw=tuple(r.bid_dispatch_mw for r in results),
         unserved_demand_mw=np.array([r.unserved_demand_mw for r in results]),
+        rooftop_spill_mw=np.array([r.rooftop_spill_mw for r in results]),
     )
 
 

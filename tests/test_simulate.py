@@ -1,9 +1,12 @@
+import dataclasses
+
 import numpy as np
 import pytest
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
+from batsim.inputs.days import InputDays
 from batsim.seeds import SeedBundle
 from batsim.simulate import SimResult, run_simulation
 
@@ -11,8 +14,18 @@ TOLERANCE = 1e-6
 
 
 @pytest.fixture(scope="module")
-def factual(config: SimConfig, market: CalibratedMarket) -> SimResult:
-    return run_simulation(config, market, SeedBundle.from_seed(11))
+def config(config: SimConfig) -> SimConfig:
+    """The base configuration with one-week periods, to keep tests fast."""
+    return dataclasses.replace(
+        config, simulation=dataclasses.replace(config.simulation, n_days=7)
+    )
+
+
+@pytest.fixture(scope="module")
+def factual(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> SimResult:
+    return run_simulation(config, market, days, SeedBundle.from_seed(11))
 
 
 @pytest.fixture(scope="module")
@@ -26,11 +39,14 @@ def _check_energy_balance(result: SimResult) -> None:
         + result.wind_dispatch_mw
         + result.solar_dispatch_mw
         + result.battery_discharge_mw.sum(axis=1)
+        + result.import_mw
     )
     use = (
         result.inputs.demand_mw
+        + result.rooftop_spill_mw
         - result.unserved_demand_mw
         + result.battery_charge_mw.sum(axis=1)
+        + result.export_mw
     )
     np.testing.assert_allclose(supply, use, atol=1e-6)
 
@@ -50,15 +66,23 @@ def test_curtailment_within_available_output(factual: SimResult) -> None:
     assert np.all(factual.curtailment_mw <= available + TOLERANCE)
 
 
-def test_batteries_dispatched_as_planned(factual: SimResult) -> None:
+def test_batteries_dispatched_as_planned_unless_at_price_limit(
+    factual: SimResult, config: SimConfig
+) -> None:
+    price = factual.price_aud_per_mwh
+    at_floor = price <= config.market.price_floor_aud_per_mwh + TOLERANCE
+    at_cap = price >= factual.price_cap_aud_per_mwh - TOLERANCE
+    plan = factual.battery_plan
     np.testing.assert_allclose(
-        factual.battery_charge_mw, factual.battery_plan.charge_mw, atol=1e-6
-    )
-    np.testing.assert_allclose(
-        factual.battery_discharge_mw,
-        factual.battery_plan.discharge_mw,
+        factual.battery_discharge_mw[~at_floor],
+        plan.discharge_mw[~at_floor],
         atol=1e-6,
     )
+    np.testing.assert_allclose(
+        factual.battery_charge_mw[~at_cap], plan.charge_mw[~at_cap], atol=1e-6
+    )
+    assert np.all(factual.battery_discharge_mw <= plan.discharge_mw + 1e-6)
+    assert np.all(factual.battery_charge_mw <= plan.charge_mw + 1e-6)
 
 
 def test_batteries_actually_operate(factual: SimResult) -> None:
@@ -110,10 +134,10 @@ def test_charging_reduces_curtailment(
 
 
 def test_same_seed_gives_same_run(
-    config: SimConfig, market: CalibratedMarket
+    config: SimConfig, market: CalibratedMarket, days: InputDays
 ) -> None:
-    first = run_simulation(config, market, SeedBundle.from_seed(3))
-    second = run_simulation(config, market, SeedBundle.from_seed(3))
+    first = run_simulation(config, market, days, SeedBundle.from_seed(3))
+    second = run_simulation(config, market, days, SeedBundle.from_seed(3))
     np.testing.assert_array_equal(
         first.price_aud_per_mwh, second.price_aud_per_mwh
     )

@@ -16,12 +16,12 @@ def data(config: SimConfig) -> DataConfig:
     return dataclasses.replace(
         config.data,
         period_start="2025-01-01",
-        calibration_end="2025-01-31",
+        period_end="2025-01-31",
     )
 
 
 @pytest.fixture
-def hourly() -> pd.DataFrame:
+def hourly_line() -> pd.DataFrame:
     """Thirty days in which price = 0.1 * thermal net load + 20."""
     hours = pd.date_range(
         "2025-01-01", "2025-01-31", freq="h", inclusive="left"
@@ -54,20 +54,20 @@ def _supply(form: str = PIECEWISE_LINEAR) -> ThermalSupplyConfig:
 
 
 def test_stack_runs_from_must_run_to_capacity(
-    hourly: pd.DataFrame, data: DataConfig
+    hourly_line: pd.DataFrame, data: DataConfig
 ) -> None:
-    supply = calibrate_thermal_supply(hourly, data, _supply())
+    supply = calibrate_thermal_supply(hourly_line, data, _supply())
     assert supply.must_run_mw == pytest.approx(
-        hourly["thermal_dispatch_mw"].quantile(0.01)
+        hourly_line["thermal_dispatch_mw"].quantile(0.01)
     )
     capacities = [block.capacity_mw for block in supply.blocks]
     assert supply.must_run_mw + sum(capacities) == pytest.approx(2000.0)
 
 
 def test_stack_follows_the_fitted_line(
-    hourly: pd.DataFrame, data: DataConfig
+    hourly_line: pd.DataFrame, data: DataConfig
 ) -> None:
-    supply = calibrate_thermal_supply(hourly, data, _supply())
+    supply = calibrate_thermal_supply(hourly_line, data, _supply())
     quantity = supply.must_run_mw
     for block in supply.blocks:
         assert block.price_start_aud_per_mwh == pytest.approx(
@@ -80,27 +80,27 @@ def test_stack_follows_the_fitted_line(
 
 
 def test_line_continues_above_observed_load(
-    hourly: pd.DataFrame, data: DataConfig
+    hourly_line: pd.DataFrame, data: DataConfig
 ) -> None:
-    supply = calibrate_thermal_supply(hourly, data, _supply())
+    supply = calibrate_thermal_supply(hourly_line, data, _supply())
     top = supply.blocks[-1]
     assert top.price_end_aud_per_mwh == pytest.approx(0.1 * 2000.0 + 20.0)
 
 
 def test_every_form_gives_a_rising_stack(
-    hourly: pd.DataFrame, data: DataConfig
+    hourly_line: pd.DataFrame, data: DataConfig
 ) -> None:
-    supply = calibrate_thermal_supply(hourly, data, _supply(CUBIC))
+    supply = calibrate_thermal_supply(hourly_line, data, _supply(CUBIC))
     ends = [block.price_end_aud_per_mwh for block in supply.blocks]
     assert np.all(np.diff(ends) >= 0)
 
 
 def test_must_run_above_capacity_is_rejected(
-    hourly: pd.DataFrame, data: DataConfig
+    hourly_line: pd.DataFrame, data: DataConfig
 ) -> None:
     supply = dataclasses.replace(_supply(), capacity_mw=50.0)
     with pytest.raises(ValueError, match="must-run"):
-        calibrate_thermal_supply(hourly, data, supply)
+        calibrate_thermal_supply(hourly_line, data, supply)
 
 
 def test_calibrated_market_can_be_saved_as_json(

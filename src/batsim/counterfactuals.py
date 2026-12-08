@@ -34,10 +34,12 @@ def short_run_counterfactual(
     """
     batteries = factual.battery_plan.names
     offers = [without_owners(stack, batteries) for stack in factual.offers]
+    bids = [without_owners(stack, batteries) for stack in factual.bids]
     return clear_period(
         config,
         factual.inputs,
         offers,
+        bids,
         factual.must_run_mw,
         BatteryOperation.none(factual.inputs.n_hours),
     )

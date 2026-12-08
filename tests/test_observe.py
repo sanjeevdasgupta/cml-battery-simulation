@@ -7,6 +7,7 @@ import pytest
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
+from batsim.inputs.days import InputDays
 from batsim.observe import AnalystData, observe
 from batsim.seeds import SeedBundle
 from batsim.simulate import SimResult, run_simulation
@@ -28,8 +29,18 @@ ALLOWED_IMPORTS = {
 
 
 @pytest.fixture(scope="module")
-def result(config: SimConfig, market: CalibratedMarket) -> SimResult:
-    return run_simulation(config, market, SeedBundle.from_seed(4))
+def config(config: SimConfig) -> SimConfig:
+    """The base configuration with one-week periods, to keep tests fast."""
+    return dataclasses.replace(
+        config, simulation=dataclasses.replace(config.simulation, n_days=7)
+    )
+
+
+@pytest.fixture(scope="module")
+def result(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> SimResult:
+    return run_simulation(config, market, days, SeedBundle.from_seed(4))
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +56,9 @@ def test_only_observable_fields_exposed() -> None:
         "price_floor_aud_per_mwh",
         "price_cap_aud_per_mwh",
         "demand_mw",
+        "neighbour_price_aud_per_mwh",
+        "import_mw",
+        "export_mw",
         "wind_available_mw",
         "solar_available_mw",
         "wind_dispatch_mw",
@@ -83,8 +97,8 @@ def test_battery_steps_included_in_offers_and_bids(
     bid = np.array(
         [s.quantities_mw[s.owners == name].sum() for s in data.bids]
     )
-    np.testing.assert_allclose(offered, result.battery_discharge_mw[:, 0])
-    np.testing.assert_allclose(bid, result.battery_charge_mw[:, 0])
+    np.testing.assert_allclose(offered, result.battery_plan.discharge_mw[:, 0])
+    np.testing.assert_allclose(bid, result.battery_plan.charge_mw[:, 0])
 
 
 def test_observed_data_cannot_change_the_run(

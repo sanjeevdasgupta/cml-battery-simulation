@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
 
+import pandas as pd
+
+from batsim.calibration.interconnector import calibrate_interconnector
 from batsim.calibration.thermal import ThermalSupply, calibrate_thermal_supply
 from batsim.config import SimConfig
-from batsim.data.prepare import read_hourly_inputs
+from batsim.market.offers import InterconnectorLink
 
 
 @dataclasses.dataclass(frozen=True)
@@ -18,13 +20,16 @@ class CalibratedMarket:
     ----------
     thermal : ThermalSupply
         Must-run output and offer stack of the thermal fleet.
+    interconnector : InterconnectorLink
+        Limits and price margins of the link to the neighbour.
     """
 
     thermal: ThermalSupply
+    interconnector: InterconnectorLink
 
 
 def calibrate_market(
-    config: SimConfig, project_root: Path
+    config: SimConfig, hourly: pd.DataFrame
 ) -> CalibratedMarket:
     """Calibrate the market components to the processed hourly data.
 
@@ -32,16 +37,18 @@ def calibrate_market(
     ----------
     config : SimConfig
         Simulation configuration.
-    project_root : Path
-        Project folder; data paths in ``config`` are relative to it.
+    hourly : pandas.DataFrame
+        Processed hourly inputs indexed by hour start.
 
     Returns
     -------
     CalibratedMarket
     """
-    hourly = read_hourly_inputs(config.data, project_root)
     return CalibratedMarket(
         thermal=calibrate_thermal_supply(
             hourly, config.data, config.thermal_supply
-        )
+        ),
+        interconnector=calibrate_interconnector(
+            hourly, config.data, config.interconnector
+        ),
     )

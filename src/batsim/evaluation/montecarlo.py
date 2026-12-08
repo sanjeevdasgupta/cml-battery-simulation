@@ -1,10 +1,10 @@
 """Run replications and compare each estimator with the true effect.
 
-Each replication draws its own weather, simulates the market with the
-battery fleet, computes the true short-run effect from the matching
-counterfactual run, and applies every estimator to the observable data
-only. The factual and counterfactual runs share the replication's
-random numbers.
+Each replication draws its own period of historical days, simulates
+the market with the battery fleet, computes the true short-run effect
+from the matching counterfactual run, and applies every estimator to
+the observable data only. The factual and counterfactual runs share
+the replication's inputs and random numbers.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.base import Estimator
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.naive import NaiveRegression
+from batsim.inputs.days import InputDays
 from batsim.observe import observe
 from batsim.outcomes import OUTCOMES, hourly_outcome
 from batsim.seeds import SeedBundle, replication_seed
@@ -96,6 +97,7 @@ def true_effect(
 def run_replication(
     config: SimConfig,
     market: CalibratedMarket,
+    days: InputDays,
     replication: int,
     estimators: Sequence[Estimator],
 ) -> pd.DataFrame:
@@ -107,6 +109,8 @@ def run_replication(
         Simulation configuration.
     market : CalibratedMarket
         Calibrated market components.
+    days : InputDays
+        Historical days the inputs are drawn from.
     replication : int
         Replication index, starting at 0.
     estimators : sequence of Estimator
@@ -119,7 +123,7 @@ def run_replication(
         ``RESULT_COLUMNS``.
     """
     seed = replication_seed(config.monte_carlo.base_seed, replication)
-    factual = run_simulation(config, market, SeedBundle.from_seed(seed))
+    factual = run_simulation(config, market, days, SeedBundle.from_seed(seed))
     counterfactual = short_run_counterfactual(factual, config)
     data = observe(factual, config)
     rows = []
@@ -145,7 +149,7 @@ def run_replication(
 
 
 def run_monte_carlo(
-    config: SimConfig, market: CalibratedMarket
+    config: SimConfig, market: CalibratedMarket, days: InputDays
 ) -> pd.DataFrame:
     """Run all configured replications.
 
@@ -156,6 +160,8 @@ def run_monte_carlo(
         the number of replications.
     market : CalibratedMarket
         Calibrated market components.
+    days : InputDays
+        Historical days the inputs are drawn from.
 
     Returns
     -------
@@ -167,5 +173,7 @@ def run_monte_carlo(
     frames = []
     for replication in range(n_replications):
         logger.info("replication %d of %d", replication + 1, n_replications)
-        frames.append(run_replication(config, market, replication, estimators))
+        frames.append(
+            run_replication(config, market, days, replication, estimators)
+        )
     return pd.concat(frames, ignore_index=True)

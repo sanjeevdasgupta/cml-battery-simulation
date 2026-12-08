@@ -77,7 +77,7 @@ NEMOSIS cache in `data/raw/nemosis/` can be deleted to free space.
 
 The thermal offer stack is calibrated to the processed data at the
 start of every run. The price curve it follows, fitted to the
-calibration year, and how well each functional form reproduces
+data period, and how well each functional form reproduces
 observed prices can be inspected with:
 
 ```bash
@@ -93,6 +93,12 @@ This writes the fit statistics and coefficients to
 uv run python scripts/run_montecarlo.py            # uses config/base.yaml
 uv run python scripts/run_montecarlo.py other.yaml --out results/
 ```
+
+Each replication simulates 90 consecutive days starting on a random
+date in the data period. Every simulated day is a historical day,
+drawn from within 15 days of the same date in either year of the
+data, with its demand, wind and solar availability and Victorian
+price carried over together.
 
 This writes three files to `results/`, named with the date and the
 configuration: every replication's true effect and estimates, a
