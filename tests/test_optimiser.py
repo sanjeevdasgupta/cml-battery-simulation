@@ -136,3 +136,16 @@ def test_no_degradation_term_still_solves(
     )
     schedule = optimise_schedule(linear_only, _daily_prices(2), settings)
     _check_physics(linear_only, schedule)
+
+
+def test_schedule_never_negative_over_many_price_paths(
+    battery: BatteryConfig, settings: BatteryOptimiserConfig
+) -> None:
+    # Solver tolerances can produce values like -1e-12; the schedule
+    # must still be non-negative so it can be submitted as offers.
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        prices = rng.choice([-1000.0, -30.0, 45.0, 80.0, 300.0], size=72)
+        schedule = optimise_schedule(battery, prices, settings)
+        assert np.all(schedule.charge_mw >= 0.0)
+        assert np.all(schedule.discharge_mw >= 0.0)

@@ -270,11 +270,20 @@ def _schedule_from_solution(
     columns: _Columns,
     values: FloatArray,
 ) -> BatterySchedule:
-    """Turn the solver's column values into a schedule."""
-    segments = values[columns.discharge].reshape(
-        columns.n_hours, columns.n_segments
+    """Turn the solver's column values into a schedule.
+
+    The solver meets bounds only up to its numerical tolerance, so a
+    value can come out marginally negative (for example -1e-12 MW).
+    Charging and discharge segments are therefore clipped to their
+    bounds.
+    """
+    power = battery.power_mw
+    segments = np.clip(
+        values[columns.discharge].reshape(columns.n_hours, columns.n_segments),
+        0.0,
+        power / columns.n_segments,
     )
-    charge = values[columns.charge]
+    charge = np.clip(values[columns.charge], 0.0, power)
     discharge = segments.sum(axis=1)
     degradation = segments @ _segment_marginal_costs(
         battery, settings.degradation_segments

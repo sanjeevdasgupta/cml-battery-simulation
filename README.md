@@ -24,6 +24,18 @@ uv run mypy src       # type check
 Optional: `uv run pre-commit install` runs ruff and mypy before each
 commit. Exact package versions are pinned in `uv.lock`.
 
+## Running the study
+
+```bash
+uv run python scripts/run_montecarlo.py            # uses config/base.yaml
+uv run python scripts/run_montecarlo.py other.yaml --out results/
+```
+
+This writes three files to `results/`, named with the date and the
+configuration: every replication's true effect and estimates, a
+summary of each estimator's bias, error and coverage, and the run's
+metadata (configuration hash, seed, package version).
+
 ## Layout
 
 | Folder | Content |

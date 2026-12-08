@@ -1,0 +1,90 @@
+"""Run the Monte Carlo study and save the results.
+
+Usage::
+
+    uv run python scripts/run_montecarlo.py [CONFIG] [--out FOLDER]
+
+Writes three files to the output folder, named with today's date:
+the result of every replication, the performance summary, and the
+run's metadata (configuration hash, seed, package version).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+import batsim
+from batsim.config import load_config
+from batsim.evaluation.metrics import summarise
+from batsim.evaluation.montecarlo import run_monte_carlo
+
+ROOT = Path(__file__).resolve().parents[1]
+
+logger = logging.getLogger("run_montecarlo")
+
+
+def main() -> None:
+    """Parse arguments, run the study and write the results."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "config",
+        nargs="?",
+        default=ROOT / "config" / "base.yaml",
+        type=Path,
+        help="configuration file (default: config/base.yaml)",
+    )
+    parser.add_argument(
+        "--out",
+        default=ROOT / "results",
+        type=Path,
+        help="output folder (default: results/)",
+    )
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    config = load_config(args.config)
+    results = run_monte_carlo(config)
+    summary = summarise(results)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    prefix = f"{datetime.date.today().isoformat()}_{args.config.stem}"
+    results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
+    summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
+    metadata = {
+        "config_file": str(args.config),
+        "config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
+        "base_seed": config.monte_carlo.base_seed,
+        "n_replications": config.monte_carlo.n_replications,
+        "package_version": batsim.__version__,
+        "run_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    (args.out / f"{prefix}_metadata.json").write_text(
+        json.dumps(metadata, indent=2), encoding="utf-8"
+    )
+    logger.info("\n%s", _readable(summary))
+
+
+def _readable(summary: pd.DataFrame) -> str:
+    """Format the main columns of the summary for the console."""
+    columns = [
+        "outcome",
+        "estimator",
+        "mean_true_effect",
+        "mean_estimate",
+        "bias",
+        "bias_mcse",
+        "rmse",
+        "coverage",
+    ]
+    return summary[columns].to_string(index=False, float_format="%.4f")
+
+
+if __name__ == "__main__":
+    main()
