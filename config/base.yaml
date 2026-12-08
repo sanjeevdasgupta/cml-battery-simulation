@@ -9,8 +9,15 @@ simulation:
   start: "2025-01-01T00:00"  # NEM time (AEST, UTC+10)
 
 market:
-  # NEM market price cap (from 1 July 2025) and market price floor.
+  # Market price cap for 1 July 2025 to 30 June 2026. Source:
+  # Australian Energy Market Commission (2025). Schedule of
+  # reliability settings: 2025-26 financial year. 27 February 2025.
+  # https://aemc.gov.au/sites/default/files/2025-02/Schedule%20of%20reliability%20settings%20-%202025-26%20financial%20year.pdf
   price_cap_aud_per_mwh: 20300.0
+  # Market floor price. Source: Australian Energy Regulator (2025).
+  # State of the energy market 2025, Chapter 2: National Electricity
+  # Market, section 2.3.1.
+  # https://www.aer.gov.au/system/files/2025-08/State%20of%20the%20energy%20market%202025%20-%20Chapter%202%20-%20National%20Electricity%20Market.pdf
   price_floor_aud_per_mwh: -1000.0
 
 thermal_blocks:
@@ -49,8 +56,9 @@ batteries:
   - name: fleet_aggregate
     power_mw: 300.0
     energy_mwh: 600.0
-    # 85% round-trip efficiency, as in NREL's Annual Technology
-    # Baseline 2024 for utility-scale batteries.
+    # Source: National Renewable Energy Laboratory (2024). 2024
+    # Annual Technology Baseline: Utility-Scale Battery Storage.
+    # https://atb.nrel.gov/electricity/2024/utility-scale_battery_storage
     round_trip_efficiency: 0.85
     soc_min_share: 0.05
     soc_max_share: 0.95

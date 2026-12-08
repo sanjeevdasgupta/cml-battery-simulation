@@ -80,7 +80,9 @@ def replication_seed(base_seed: int, replication: int) -> int:
     """
     if replication < 0:
         raise ValueError("replication must be non-negative")
-    # The varying index goes first, as recommended in the NumPy guide on
-    # parallel random number generation.
+    # The varying index goes first, as recommended in: NumPy Developers.
+    # Parallel random number generation. NumPy documentation, accessed
+    # 8 December 2026.
+    # https://numpy.org/devdocs/reference/random/parallel.html
     state = np.random.SeedSequence([replication, base_seed])
     return int(state.generate_state(1)[0])
