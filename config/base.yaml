@@ -322,5 +322,6 @@ estimators:
   confidence_level: 0.95
 
 monte_carlo:
-  n_replications: 10
+  # Replications per scenario, each with its own 90-day period.
+  n_replications: 100
   base_seed: 20261208
