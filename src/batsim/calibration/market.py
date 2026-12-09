@@ -15,6 +15,7 @@ from batsim.calibration.thermal import (
     ThermalSupply,
     calibrate_thermal_supply,
     thermal_price_shocks,
+    thermal_unit_capacities,
 )
 from batsim.config import SimConfig
 from batsim.data.prepare import ProcessedData
@@ -30,6 +31,8 @@ class CalibratedMarket:
     ----------
     thermal : ThermalSupply
         Must-run output and offer stack of the thermal fleet.
+    thermal_unit_capacities_mw : tuple of float
+        Capacity of each thermal unit, for unit outages.
     interconnector : InterconnectorLink
         Limits and price margins of the link to the neighbour.
     renewables : RenewableOffers
@@ -39,6 +42,7 @@ class CalibratedMarket:
     """
 
     thermal: ThermalSupply
+    thermal_unit_capacities_mw: tuple[float, ...]
     interconnector: InterconnectorLink
     renewables: RenewableOffers
     batteries: tuple[Battery, ...]
@@ -65,6 +69,7 @@ def calibrate_market(
         thermal=calibrate_thermal_supply(
             hourly, config.data, config.thermal_supply
         ),
+        thermal_unit_capacities_mw=thermal_unit_capacities(processed.units),
         interconnector=calibrate_interconnector(
             hourly, config.data, config.interconnector
         ),

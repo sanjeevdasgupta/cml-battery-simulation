@@ -4,9 +4,10 @@ One run proceeds in three steps:
 
 1. Draw the period's inputs from historical days, and build every
    participant's offers and bids from them: the calibrated thermal
-   offer stack, wind and solar in two price steps, imports and exports
-   priced at the neighbour's price, and the thermal fleet's must-run
-   output.
+   offer stack (shifted by price shocks and reduced by outages when
+   those scenarios are on), wind and solar along their offer curves,
+   imports and exports priced at the neighbour's price, and the
+   thermal fleet's must-run output.
 2. The batteries plan their schedules with perfect foresight of the
    period. By default they are in competitive equilibrium: each takes
    prices as given, but the prices are those the batteries' combined
@@ -36,6 +37,7 @@ from batsim.agents.optimiser import BatterySchedule, optimise_schedule
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import COMPETITIVE_EQUILIBRIUM, SimConfig
 from batsim.inputs.days import ExogenousInputs, InputDays, draw_inputs
+from batsim.inputs.outages import outage_share
 from batsim.market.offers import (
     INTERCONNECTOR,
     SOLAR,
@@ -45,6 +47,7 @@ from batsim.market.offers import (
     combine,
     interconnector_steps,
     renewable_offers,
+    scaled,
     shifted,
     thermal_offers,
 )
@@ -217,7 +220,17 @@ def run_simulation(
         config.simulation.window_days,
         seeds.weather,
     )
-    offers, bids = build_offers_and_bids(config, market, inputs)
+    outaged = (
+        outage_share(
+            np.asarray(market.thermal_unit_capacities_mw),
+            inputs.n_hours,
+            config.outages,
+            seeds.outages,
+        )
+        if config.outages.enabled
+        else np.zeros(inputs.n_hours)
+    )
+    offers, bids = build_offers_and_bids(config, market, inputs, outaged)
     must_run = market.thermal.must_run_mw
     schedules = plan_batteries(config, market, inputs, offers, bids)
     plan = BatteryOperation.from_schedules(market.batteries, schedules)
@@ -283,7 +296,10 @@ def plan_batteries(
 
 
 def build_offers_and_bids(
-    config: SimConfig, market: CalibratedMarket, inputs: ExogenousInputs
+    config: SimConfig,
+    market: CalibratedMarket,
+    inputs: ExogenousInputs,
+    outage_share_by_hour: FloatArray,
 ) -> tuple[tuple[PriceSteps, ...], tuple[PriceSteps, ...]]:
     """Return the offers and bids of all non-battery participants.
 
@@ -295,6 +311,9 @@ def build_offers_and_bids(
         Calibrated market components.
     inputs : ExogenousInputs
         Hourly wind and solar availability and neighbour's price.
+    outage_share_by_hour : numpy.ndarray of float
+        Share of thermal capacity out of service in each hour; every
+        thermal block loses that share of its capacity.
 
     Returns
     -------
@@ -323,6 +342,9 @@ def build_offers_and_bids(
             )
             if shocks.enabled
             else thermal
+        )
+        hour_thermal = scaled(
+            hour_thermal, 1.0 - float(outage_share_by_hour[hour])
         )
         imports, exports = interconnector_steps(
             market.interconnector,

@@ -182,6 +182,34 @@ class PriceShockConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class OutageConfig:
+    """Unplanned outages of thermal units (scenario S1).
+
+    Attributes
+    ----------
+    enabled : bool
+        Whether thermal units have outages.
+    full_outage_share : float
+        Long-run share of time a unit is fully out of service.
+    full_mean_repair_hours : float
+        Mean duration of a full outage, h.
+    partial_outage_share : float
+        Long-run share of time a unit is partly out of service.
+    partial_derating : float
+        Share of a unit's capacity lost in a partial outage.
+    partial_mean_repair_hours : float
+        Mean duration of a partial outage, h.
+    """
+
+    enabled: bool
+    full_outage_share: float
+    full_mean_repair_hours: float
+    partial_outage_share: float
+    partial_derating: float
+    partial_mean_repair_hours: float
+
+
+@dataclasses.dataclass(frozen=True)
 class InterconnectorConfig:
     """How the link to the neighbouring region is calibrated to data.
 
@@ -411,6 +439,8 @@ class SimConfig:
         Calibration of the thermal offer stack.
     price_shocks : PriceShockConfig
         Residual price shocks on thermal offers.
+    outages : OutageConfig
+        Unplanned outages of thermal units.
     interconnector : InterconnectorConfig
         Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
@@ -432,6 +462,7 @@ class SimConfig:
     data: DataConfig
     thermal_supply: ThermalSupplyConfig
     price_shocks: PriceShockConfig
+    outages: OutageConfig
     interconnector: InterconnectorConfig
     renewables: RenewableConfig
     battery_fleet: BatteryFleetConfig
@@ -477,6 +508,18 @@ class SimConfig:
         _require(
             self.price_shocks.scale >= 0,
             "price_shocks.scale must be non-negative",
+        )
+        outages = self.outages
+        _require(
+            0.0 <= outages.full_outage_share < 1.0
+            and 0.0 <= outages.partial_outage_share < 1.0
+            and 0.0 <= outages.partial_derating <= 1.0,
+            "outage shares and derating must be between 0 and 1",
+        )
+        _require(
+            outages.full_mean_repair_hours >= 1.0
+            and outages.partial_mean_repair_hours >= 1.0,
+            "mean repair times must be at least one hour",
         )
         _require(
             0.0 < self.interconnector.unconstrained_share < 1.0,

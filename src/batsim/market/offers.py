@@ -327,6 +327,27 @@ def interconnector_steps(
     return offers, bids
 
 
+def scaled(steps: PriceSteps, factor: float) -> PriceSteps:
+    """Return the steps with every quantity multiplied by ``factor``.
+
+    Parameters
+    ----------
+    steps : PriceSteps
+        Offers or bids.
+    factor : float
+        Non-negative factor applied to every quantity.
+
+    Returns
+    -------
+    PriceSteps
+    """
+    if factor < 0:
+        raise ValueError("factor must be non-negative")
+    return PriceSteps(
+        steps.prices_aud_per_mwh, steps.quantities_mw * factor, steps.owners
+    )
+
+
 def shifted(
     steps: PriceSteps,
     shift_aud_per_mwh: float,

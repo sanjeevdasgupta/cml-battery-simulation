@@ -96,6 +96,22 @@ price_shocks:
   enabled: false
   scale: 1.0
 
+outages:
+  # Scenario S1: unplanned outages of thermal units, which the analyst
+  # does not observe. Rates for "All gas and liquid" in the 2025-26
+  # financial year, excluding long-duration outages: AEMO (2025),
+  # 2025 Inputs, Assumptions and Scenarios Report, Section 3.4.3,
+  # Table 24,
+  # https://www.aemo.com.au/-/media/files/stakeholder_consultation/consultations/nem-consultations/2024/2025-iasr-scenarios/final-docs/2025-inputs-assumptions-and-scenarios-report.pdf
+  # Long-duration outages (0.53%, mean repair 6,223 h, Table 23) are
+  # left out: they last far longer than a simulated period.
+  enabled: false
+  full_outage_share: 0.0845
+  full_mean_repair_hours: 79.0
+  partial_outage_share: 0.0292
+  partial_derating: 0.1852
+  partial_mean_repair_hours: 118.0
+
 interconnector:
   # Trade with Victoria over one aggregated link, following Karaduman
   # (2021), who models "Victoria as a firm bidding in the South

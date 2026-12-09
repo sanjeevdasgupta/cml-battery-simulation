@@ -23,7 +23,7 @@ from batsim.calibration.supply_curve import (
     thermal_net_load,
 )
 from batsim.config import DataConfig, ThermalSupplyConfig
-from batsim.data.prepare import data_period
+from batsim.data.prepare import THERMAL, data_period
 from batsim.market.offers import ThermalBlock
 from batsim.types import FloatArray
 
@@ -99,6 +99,18 @@ def calibrate_thermal_supply(
         )
     )
     return ThermalSupply(must_run_mw=must_run, blocks=blocks)
+
+
+def thermal_unit_capacities(units: pd.DataFrame) -> tuple[float, ...]:
+    """Return the capacity of every thermal unit, MW.
+
+    Parameters
+    ----------
+    units : pandas.DataFrame
+        Processed unit list with ``category`` and ``capacity_mw``.
+    """
+    thermal = units.loc[units["category"] == THERMAL, "capacity_mw"]
+    return tuple(float(value) for value in thermal.dropna())
 
 
 def thermal_price_shocks(
