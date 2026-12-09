@@ -32,8 +32,8 @@ def summarise(results: pd.DataFrame) -> pd.DataFrame:
         One row per outcome, horizon and estimator with the columns
         ``n_replications``, ``mean_true_effect``, ``mean_estimate``,
         ``bias``, ``bias_mcse``, ``relative_bias``, ``error_sd``,
-        ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``
-        and ``mean_runtime_s``.
+        ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``,
+        ``mean_runtime_s`` and ``mean_extrapolated_share``.
     """
     rows = []
     for (outcome, horizon, estimator), group in results.groupby(
@@ -78,4 +78,7 @@ def _measures(group: pd.DataFrame) -> dict[str, float]:
             (group["ci_high"] - group["ci_low"]).to_numpy().mean()
         ),
         "mean_runtime_s": float(group["runtime_s"].to_numpy().mean()),
+        "mean_extrapolated_share": float(
+            group["extrapolated_share"].to_numpy().mean()
+        ),
     }

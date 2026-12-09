@@ -287,3 +287,15 @@ def test_rolling_plan_carries_the_state_of_charge(
     assert rolling == pytest.approx(
         sum(s.discharge_mw.sum() for s in full), rel=0.2
     )
+
+
+def test_plan_without_one_battery_keeps_the_others(
+    factual: SimResult,
+) -> None:
+    plan = factual.battery_plan
+    removed = plan.names[0]
+    rest = plan.without(removed)
+    assert rest.names == plan.names[1:]
+    np.testing.assert_array_equal(rest.charge_mw, plan.charge_mw[:, 1:])
+    with pytest.raises(ValueError, match="no battery"):
+        plan.without("missing")

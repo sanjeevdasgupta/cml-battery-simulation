@@ -55,6 +55,8 @@ THERMAL_OFFER_PRICES = (0.0, 100.0, 300.0, 1000.0, 5000.0)
 """Offer prices (AUD/MWh) at or below which the thermal capacity
 offered is recorded for every hour of the offer sample months."""
 N_BANDS = 10
+COMMITTED_OUTPUT_MW = 1.0
+"""A thermal unit generating more than this counts as committed, MW."""
 
 
 def prepare_inputs(data: DataConfig, project_root: Path) -> None:
@@ -790,10 +792,14 @@ def interval_unit_totals(
         to raise and to lower (the largest over the services in each
         direction) and for regulation in each direction,
         ``battery_raise_mw``, ``battery_raise_regulation_mw``,
-        ``battery_lower_mw`` and ``battery_lower_regulation_mw``.
+        ``battery_lower_mw`` and ``battery_lower_regulation_mw``,
+        and ``thermal_committed_mw``: the registered capacity of
+        thermal units generating more than ``COMMITTED_OUTPUT_MW``.
     """
     dispatch = _regular_run(unit_dispatch).merge(
-        units[["DUID", "category", "DISPATCHTYPE"]], on="DUID", how="left"
+        units[["DUID", "category", "DISPATCHTYPE", "capacity_mw"]],
+        on="DUID",
+        how="left",
     )
     cleared = pd.to_numeric(dispatch["TOTALCLEARED"], errors="coerce")
     cleared = cleared.fillna(0.0)
@@ -809,6 +815,13 @@ def interval_unit_totals(
         "thermal_dispatch_mw": _where(dispatch, THERMAL, "TOTALCLEARED"),
         "battery_charge_mw": charge.where(battery, 0.0),
         "battery_discharge_mw": discharge.where(battery, 0.0),
+        "thermal_committed_mw": pd.to_numeric(dispatch["capacity_mw"])
+        .fillna(0.0)
+        .where(
+            (dispatch["category"] == THERMAL)
+            & (cleared > COMMITTED_OUTPUT_MW),
+            0.0,
+        ),
     } | {
         service: _where(dispatch, BATTERY, service)
         for service in FCAS_SERVICES

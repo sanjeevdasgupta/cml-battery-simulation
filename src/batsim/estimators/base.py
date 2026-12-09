@@ -27,6 +27,10 @@ class EstimateResult:
         Bounds of the confidence interval, same unit.
     runtime_s : float
         Computation time, seconds.
+    extrapolated_share : float
+        For estimators that predict outside the data they learn from,
+        the share of the outcome's hours whose counterfactual lies
+        outside that range; not a number for the others.
     """
 
     estimator_id: str
@@ -36,6 +40,7 @@ class EstimateResult:
     ci_low: float
     ci_high: float
     runtime_s: float
+    extrapolated_share: float = float("nan")
 
 
 class Estimator(Protocol):

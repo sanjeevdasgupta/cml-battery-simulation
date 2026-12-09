@@ -453,6 +453,83 @@ class NaiveRegressionConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class MLCounterfactualConfig:
+    """Settings of the machine-learning counterfactual estimators.
+
+    Attributes
+    ----------
+    n_estimators : int
+        Number of gradient-boosted trees.
+    learning_rate : float
+        Shrinkage applied to each tree.
+    num_leaves : int
+        Most leaves per tree.
+    min_child_samples : int
+        Fewest hours in a leaf.
+    bootstrap_replications : int
+        Number of moving-block bootstrap resamples for the standard
+        error.
+    bootstrap_block_days : int
+        Length of the resampled blocks, days.
+    seed : int
+        Seed of the trees and the bootstrap.
+    spline_knots : int
+        Number of interior knots of the spline variant's load term.
+    """
+
+    n_estimators: int
+    learning_rate: float
+    num_leaves: int
+    min_child_samples: int
+    bootstrap_replications: int
+    bootstrap_block_days: int
+    seed: int
+    spline_knots: int
+
+
+@dataclasses.dataclass(frozen=True)
+class SupplyStackConfig:
+    """Settings of the learned supply stack estimator (E2c).
+
+    Attributes
+    ----------
+    knots : int
+        Number of interior knots of each learned supply relation.
+    bootstrap_replications : int
+        Number of moving-block bootstrap resamples.
+    bootstrap_block_days : int
+        Length of the resampled blocks, days.
+    seed : int
+        Seed of the bootstrap.
+    """
+
+    knots: int
+    bootstrap_replications: int
+    bootstrap_block_days: int
+    seed: int
+
+
+@dataclasses.dataclass(frozen=True)
+class SwitchbackConfig:
+    """Design of the switchback experiment (estimator E0).
+
+    Attributes
+    ----------
+    block_hours : int
+        Length of each block in which the whole fleet is on or off.
+    burn_in_hours : int
+        Hours at the start of each block left out of the estimate, so
+        that the previous block's operation has worn off.
+    on_probability : float
+        Probability that a block has the fleet on.
+    """
+
+    block_hours: int
+    burn_in_hours: int
+    on_probability: float
+
+
+@dataclasses.dataclass(frozen=True)
 class EstimatorsConfig:
     """Settings shared by or specific to the estimators.
 
@@ -460,12 +537,21 @@ class EstimatorsConfig:
     ----------
     naive_regression : NaiveRegressionConfig
         Settings of the naive regression.
+    ml_counterfactual : MLCounterfactualConfig
+        Settings of the machine-learning counterfactuals.
+    supply_stack : SupplyStackConfig
+        Settings of the learned supply stack.
+    switchback : SwitchbackConfig
+        Design of the switchback experiment.
     confidence_level : float
         Coverage of the reported confidence intervals, between 0
         and 1.
     """
 
     naive_regression: NaiveRegressionConfig
+    ml_counterfactual: MLCounterfactualConfig
+    supply_stack: SupplyStackConfig
+    switchback: SwitchbackConfig
     confidence_level: float
 
 
@@ -618,6 +704,29 @@ class SimConfig:
         _require(
             self.offer_response.max_iterations >= 1,
             "offer_response.max_iterations must be at least 1",
+        )
+        stack = self.estimators.supply_stack
+        _require(
+            stack.knots >= 1
+            and stack.bootstrap_replications >= 2
+            and 1 <= stack.bootstrap_block_days <= self.simulation.n_days,
+            "invalid estimators.supply_stack settings",
+        )
+        switchback = self.estimators.switchback
+        _require(
+            0 <= switchback.burn_in_hours < switchback.block_hours
+            and 0 < switchback.on_probability < 1,
+            "switchback needs 0 <= burn_in_hours < block_hours and an "
+            "on_probability strictly between 0 and 1",
+        )
+        ml = self.estimators.ml_counterfactual
+        _require(
+            min(ml.n_estimators, ml.num_leaves, ml.min_child_samples) >= 1
+            and ml.learning_rate > 0
+            and ml.bootstrap_replications >= 2
+            and 1 <= ml.bootstrap_block_days <= self.simulation.n_days
+            and ml.spline_knots >= 1,
+            "invalid estimators.ml_counterfactual settings",
         )
         _require(
             self.steep_supply.slope_factor > 0,

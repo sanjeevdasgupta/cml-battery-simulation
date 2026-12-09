@@ -53,7 +53,7 @@ from batsim.agents.battery import Battery
 from batsim.agents.optimiser import BatterySchedule, segment_marginal_costs
 from batsim.config import BatteryOptimiserConfig
 from batsim.market.offers import PriceSteps
-from batsim.types import FloatArray, IntArray
+from batsim.types import BoolArray, FloatArray, IntArray
 
 
 @dataclasses.dataclass(frozen=True)
@@ -111,6 +111,7 @@ def equilibrium_schedules(
     settings: BatteryOptimiserConfig,
     reserves: ReserveMarket | None = None,
     initial_soc_mwh: Sequence[float] | None = None,
+    available: BoolArray | None = None,
 ) -> EquilibriumPlan:
     """Find the batteries' operation in competitive equilibrium.
 
@@ -137,6 +138,9 @@ def equilibrium_schedules(
         Each battery's state of charge at the start, MWh; by default
         its initial share of its energy capacity. Either way each
         battery must end at least as full as that initial share.
+    available : numpy.ndarray of bool, optional
+        Hours in which the batteries may operate; by default all. In
+        other hours they neither charge, discharge nor reserve.
 
     Returns
     -------
@@ -181,6 +185,11 @@ def equilibrium_schedules(
     rows.bound(balance, balance)
 
     tie_break = settings.tie_break_aud_per_mwh * hours
+    on = (
+        np.ones(n_hours)
+        if available is None
+        else np.asarray(available, dtype=np.float64)
+    )
     layouts = [
         _BatteryColumns(
             n_market + number * battery_size,
@@ -199,14 +208,14 @@ def equilibrium_schedules(
         discharge_hours = np.repeat(hours, n_segments)
         # Charging takes energy from the market.
         cost[layout.charge] = tie_break
-        upper[layout.charge] = battery.power_mw
+        upper[layout.charge] = battery.power_mw * on
         rows.add(hours, layout.charge, -np.ones(n_hours))
         # Discharging, split into degradation segments, supplies it.
         segment_cost = segment_marginal_costs(battery, n_segments)
         cost[layout.discharge] = (
             segment_cost[None, :] + tie_break[:, None]
         ).ravel()
-        upper[layout.discharge] = segment_mw
+        upper[layout.discharge] = np.repeat(segment_mw * on, n_segments)
         rows.add(
             discharge_hours, layout.discharge, np.ones(n_hours * n_segments)
         )
@@ -247,8 +256,8 @@ def equilibrium_schedules(
 
         cost[layout.raise_] = -reserves.raise_price_aud_per_mw_h + tie_break
         cost[layout.lower] = -reserves.lower_price_aud_per_mw_h + tie_break
-        upper[layout.raise_] = battery.power_mw
-        upper[layout.lower] = battery.power_mw
+        upper[layout.raise_] = battery.power_mw * on
+        upper[layout.lower] = battery.power_mw * on
         unbounded = np.full(n_hours, -np.inf)
         power = np.full(n_hours, battery.power_mw)
         # Power headroom: discharging plus raise, charging plus lower.

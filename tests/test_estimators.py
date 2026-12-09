@@ -7,7 +7,13 @@ from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.bid_based import BidBasedCounterfactual
+from batsim.estimators.ml_counterfactual import (
+    BoostingSettings,
+    MLCounterfactual,
+)
 from batsim.estimators.naive import NaiveRegression
+from batsim.estimators.supply_stack import SupplyStack, SupplyStackSettings
+from batsim.estimators.switchback import SwitchbackEstimator
 from batsim.evaluation.montecarlo import true_effect
 from batsim.inputs.days import InputDays
 from batsim.market.offers import PriceSteps
@@ -41,6 +47,7 @@ def _toy_data(
     offers: tuple[PriceSteps, ...] | None = None,
     bids: tuple[PriceSteps, ...] | None = None,
     demand: np.ndarray | None = None,
+    fleet_available: np.ndarray | None = None,
 ) -> AnalystData:
     """Observed data for a hand-made market with one battery."""
     n = len(price)
@@ -55,12 +62,21 @@ def _toy_data(
         neighbour_price_aud_per_mwh=zeros,
         import_mw=zeros,
         export_mw=zeros,
+        import_limit_mw=zeros,
+        export_limit_mw=zeros,
         wind_available_mw=zeros,
         solar_available_mw=zeros,
+        forecast_demand_mw=zeros,
+        forecast_wind_available_mw=zeros,
+        forecast_solar_available_mw=zeros,
         wind_dispatch_mw=zeros,
         solar_dispatch_mw=zeros,
         thermal_dispatch_mw=zeros,
+        thermal_committed_mw=zeros,
         must_run_mw=0.0,
+        fleet_available=np.ones(n, dtype=bool)
+        if fleet_available is None
+        else fleet_available,
         battery_names=("battery",),
         battery_power_mw=np.array([100.0]),
         battery_energy_mwh=np.array([200.0]),
@@ -142,3 +158,176 @@ def test_naive_regression_runs_on_simulated_data(
     ).estimate(data, outcome)
     assert np.isfinite(result.estimate)
     assert result.ci_low <= result.estimate <= result.ci_high
+
+
+FAST_BOOSTING = BoostingSettings(
+    n_estimators=100,
+    learning_rate=0.1,
+    num_leaves=15,
+    min_child_samples=20,
+    bootstrap_replications=5,
+    bootstrap_block_days=7,
+    seed=1,
+    spline_knots=9,
+)
+
+
+@pytest.mark.parametrize("model", ["trees", "spline"])
+@pytest.mark.parametrize("control_function", [False, True])
+def test_ml_counterfactual_recovers_an_exogenous_effect(
+    control_function: bool, model: str
+) -> None:
+    # Battery load is random and independent of everything else, so
+    # both variants should recover the effect of removing it from a
+    # convex supply curve.
+    rng = np.random.default_rng(2)
+    n = 24 * 90
+    net = rng.normal(0.0, 150.0, n)
+    residual_demand = rng.uniform(200.0, 1600.0, n)
+
+    def supply(load: np.ndarray) -> np.ndarray:
+        return 10.0 + 0.02 * load + 5e-5 * load**2
+
+    load = residual_demand - net
+    price = supply(load) + rng.normal(0.0, 2.0, n)
+    data = _toy_data(price, net, residual_demand)
+    truth = float(np.mean(supply(load) - supply(residual_demand)))
+    result = MLCounterfactual(
+        FAST_BOOSTING, 0.95, control_function=control_function, model=model
+    ).estimate(data, MEAN_PRICE)
+    assert result.estimate == pytest.approx(truth, abs=0.25 * abs(truth))
+    assert result.std_error > 0
+    # Load with batteries spreads wider than without, so the
+    # counterfactual stays within the observed range.
+    assert result.extrapolated_share == pytest.approx(0.0, abs=0.01)
+    prefix = "ml" if model == "trees" else "spline"
+    suffix = "control_function" if control_function else "counterfactual"
+    assert result.estimator_id == f"{prefix}_{suffix}"
+
+
+@pytest.mark.parametrize("model", ["trees", "spline"])
+@pytest.mark.parametrize("outcome", OUTCOMES)
+def test_ml_counterfactual_runs_on_simulated_data(
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    outcome: str,
+    model: str,
+) -> None:
+    data = observe(
+        run_simulation(config, market, days, SeedBundle.from_seed(8)), config
+    )
+    result = MLCounterfactual(
+        FAST_BOOSTING, 0.95, control_function=True, model=model
+    ).estimate(data, outcome)
+    assert np.isfinite(result.estimate)
+    assert result.ci_low <= result.estimate <= result.ci_high
+
+
+def test_switchback_compares_blocks_after_burn_in() -> None:
+    # Fleet on in odd days. The price is 50 when the fleet is off and
+    # 40 when on, except during the first 6 hours of each day, which
+    # carry over the previous day's state.
+    n_days = 20
+    hour = np.arange(24 * n_days)
+    on = (hour // 24) % 2 == 1
+    price = np.where(on, 40.0, 50.0)
+    price[hour % 24 < 6] = 1000.0
+    data = _toy_data(
+        price, np.zeros(len(hour)), np.zeros(len(hour)), fleet_available=on
+    )
+    result = SwitchbackEstimator(24, 6, 0.95).estimate(data, MEAN_PRICE)
+    assert result.estimate == pytest.approx(-10.0)
+    assert result.std_error == pytest.approx(0.0)
+    with pytest.raises(ValueError, match="switchback"):
+        SwitchbackEstimator(24, 6, 0.95).estimate(
+            _toy_data(price, np.zeros(len(hour)), np.zeros(len(hour))),
+            MEAN_PRICE,
+        )
+
+
+def test_spline_extrapolates_linearly_beyond_the_data() -> None:
+    # Load runs from 0 to 1000 MW with a slope of 0.1; removing 200 MW
+    # of charging at the top moves the counterfactual beyond the data.
+    rng = np.random.default_rng(4)
+    n = 24 * 30
+    residual_demand = rng.uniform(0.0, 1000.0, n)
+    net = np.where(residual_demand > 900.0, 200.0, 0.0)
+    load = residual_demand - net
+    price = 0.1 * load + 30.0
+    data = _toy_data(price, net, residual_demand)
+    trees = MLCounterfactual(FAST_BOOSTING, 0.95, False).estimate(
+        data, MEAN_PRICE
+    )
+    spline = MLCounterfactual(
+        FAST_BOOSTING, 0.95, False, model="spline"
+    ).estimate(data, MEAN_PRICE)
+    truth = float(np.mean(-0.1 * net))
+    assert spline.estimate == pytest.approx(truth, rel=0.05)
+    assert abs(trees.estimate) < abs(truth)
+
+
+FAST_STACK = SupplyStackSettings(
+    knots=9, bootstrap_replications=5, bootstrap_block_days=7, seed=1
+)
+
+
+def test_supply_stack_recovers_a_known_market() -> None:
+    # Thermal supply 100 + 2 * price, all wind and solar dispatched and
+    # no trade: the price clears thermal supply against demand net of
+    # battery operation, so removing the batteries moves it by half
+    # their net discharge.
+    rng = np.random.default_rng(5)
+    n = 24 * 60
+    net = rng.normal(0.0, 100.0, n)
+    demand = rng.uniform(400.0, 1400.0, n)
+    price = (demand - net - 100.0) / 2.0
+    data = dataclasses.replace(
+        _toy_data(price, net, demand, demand=demand),
+        thermal_dispatch_mw=demand - net,
+    )
+    result = SupplyStack(FAST_STACK, 0.95).estimate(data, MEAN_PRICE)
+    truth = float(np.mean(-net / 2.0))
+    assert result.estimate == pytest.approx(truth, abs=0.5)
+    assert result.estimator_id == "supply_stack"
+
+
+@pytest.mark.parametrize("outcome", OUTCOMES)
+def test_supply_stack_runs_on_simulated_data(
+    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
+) -> None:
+    data = observe(
+        run_simulation(config, market, days, SeedBundle.from_seed(8)), config
+    )
+    result = SupplyStack(FAST_STACK, 0.95).estimate(data, outcome)
+    assert np.isfinite(result.estimate)
+    assert result.ci_low <= result.estimate <= result.ci_high
+
+
+def test_commit_variant_separates_commitment_from_the_curve() -> None:
+    # The price depends on spare committed capacity (Butters et al.'s
+    # form): 30 + 0.05 * (output - committed). Committed capacity is
+    # high when output is high, so the plain curve learned from output
+    # alone is too flat; shifting it with committed capacity recovers
+    # the effect of removing the batteries, which leaves commitment as
+    # observed: 0.05 * mean net discharge.
+    rng = np.random.default_rng(6)
+    n = 24 * 60
+    net = rng.normal(100.0, 50.0, n)
+    demand = rng.uniform(400.0, 1400.0, n)
+    output = demand - net
+    committed = 0.8 * demand + rng.normal(0.0, 100.0, n)
+    price = 30.0 + 0.05 * (output - committed)
+    data = dataclasses.replace(
+        _toy_data(price, net, demand, demand=demand),
+        thermal_dispatch_mw=output,
+        thermal_committed_mw=committed,
+    )
+    plain = SupplyStack(FAST_STACK, 0.95).estimate(data, MEAN_PRICE)
+    commit = SupplyStack(FAST_STACK, 0.95, "commit").estimate(data, MEAN_PRICE)
+    truth = float(-0.05 * net.mean())
+    assert commit.estimate == pytest.approx(truth, rel=0.1)
+    assert abs(plain.estimate) < 0.5 * abs(truth)
+    assert commit.estimator_id == "supply_stack_commit"
+    with pytest.raises(ValueError, match="shifter"):
+        SupplyStack(FAST_STACK, 0.95, "other")

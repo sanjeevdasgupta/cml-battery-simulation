@@ -139,6 +139,27 @@ def test_intervention_runs_are_ignored(
     assert totals["wind_dispatch_mw"] == pytest.approx(80.0)
 
 
+def test_committed_thermal_capacity_counts_generating_units(
+    registration: pd.DataFrame, unit_details: pd.DataFrame
+) -> None:
+    units = classify_units(registration, unit_details, "SA1")
+    end = pd.Timestamp("2025-01-01 00:05")
+    dispatch = _no_reserves(
+        pd.DataFrame(
+            {
+                "SETTLEMENTDATE": [end, end],
+                "DUID": ["GT1", "GT2"],
+                "INTERVENTION": [0, 0],
+                "TOTALCLEARED": [50.0, 0.0],
+                "AVAILABILITY": [100.0, 100.0],
+            }
+        )
+    )
+    totals = interval_unit_totals(dispatch, units).loc[end]
+    capacity = units.set_index("DUID")["capacity_mw"]
+    assert totals["thermal_committed_mw"] == pytest.approx(capacity["GT1"])
+
+
 def test_battery_reserves_take_the_largest_service(
     registration: pd.DataFrame, unit_details: pd.DataFrame
 ) -> None:

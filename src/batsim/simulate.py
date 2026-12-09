@@ -73,7 +73,7 @@ from batsim.market.offers import (
 from batsim.market.period import clear_hours
 from batsim.outcomes import curtailment_mw, net_discharge_mw
 from batsim.seeds import SeedBundle
-from batsim.types import FloatArray
+from batsim.types import BoolArray, FloatArray
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,23 @@ class BatteryOperation:
         ).sum(axis=1)
         return net
 
+    def without(self, name: str) -> BatteryOperation:
+        """Return the plan of every battery except ``name``."""
+        if name not in self.names:
+            raise ValueError(f"no battery named {name!r}")
+        keep = np.array([other != name for other in self.names])
+        return BatteryOperation(
+            batteries=tuple(
+                battery for battery in self.batteries if battery.name != name
+            ),
+            charge_mw=self.charge_mw[:, keep],
+            discharge_mw=self.discharge_mw[:, keep],
+            raise_mw=self.raise_mw[:, keep],
+            lower_mw=self.lower_mw[:, keep],
+            regulation_discharge_mw=self.regulation_discharge_mw[:, keep],
+            regulation_charge_mw=self.regulation_charge_mw[:, keep],
+        )
+
     @classmethod
     def none(cls, n_hours: int) -> BatteryOperation:
         """Return an empty fleet, for runs without batteries."""
@@ -196,6 +213,8 @@ class SimResult:
         Thermal output that runs regardless of price, MW.
     thermal : ThermalConditions
         Outages and shifts applied to the thermal offer stack.
+    fleet_available : numpy.ndarray of bool
+        Hours in which the fleet was allowed to operate.
     battery_plan : BatteryOperation
         Charging and discharging the batteries planned.
     price_cap_aud_per_mwh : numpy.ndarray of float
@@ -223,6 +242,7 @@ class SimResult:
     bids: tuple[PriceSteps, ...]
     must_run_mw: float
     thermal: ThermalConditions
+    fleet_available: BoolArray
     battery_plan: BatteryOperation
     price_cap_aud_per_mwh: FloatArray
     price_aud_per_mwh: FloatArray
@@ -239,6 +259,7 @@ class SimResult:
     def __post_init__(self) -> None:
         """Make the result arrays read-only."""
         for values in (
+            self.fleet_available,
             self.price_cap_aud_per_mwh,
             self.price_aud_per_mwh,
             self.wind_dispatch_mw,
@@ -276,6 +297,7 @@ def run_simulation(
     market: CalibratedMarket,
     days: InputDays,
     seeds: SeedBundle,
+    fleet_available: BoolArray | None = None,
 ) -> SimResult:
     """Simulate the market with the configured battery fleet.
 
@@ -289,6 +311,9 @@ def run_simulation(
         Historical days the inputs are drawn from.
     seeds : SeedBundle
         Random streams of the replication.
+    fleet_available : numpy.ndarray of bool, optional
+        Hours in which the battery fleet may operate, as in a
+        switchback experiment; by default every hour.
 
     Returns
     -------
@@ -311,6 +336,13 @@ def run_simulation(
         if config.outages.enabled
         else np.zeros(inputs.n_hours)
     )
+    available = (
+        np.ones(inputs.n_hours, dtype=bool)
+        if fleet_available is None
+        else np.asarray(fleet_available, dtype=bool)
+    )
+    if len(available) != inputs.n_hours:
+        raise ValueError("fleet_available needs one entry per hour")
     response = config.offer_response
     residual = forecast_residual_demand_mw(inputs)
     shift = (
@@ -321,7 +353,9 @@ def run_simulation(
     for _ in range(response.max_iterations):
         thermal = ThermalConditions(outaged, shift)
         offers, bids = build_offers_and_bids(config, market, inputs, thermal)
-        plan = _battery_plan(config, market, inputs, thermal, offers, bids)
+        plan = _battery_plan(
+            config, market, inputs, thermal, offers, bids, available
+        )
         if not response.enabled:
             break
         anticipated = market.offer_response.shift_mw(
@@ -343,6 +377,7 @@ def run_simulation(
         market.thermal.must_run_mw,
         plan,
         thermal,
+        available,
     )
 
 
@@ -353,6 +388,7 @@ def _battery_plan(
     thermal: ThermalConditions,
     offers: Sequence[PriceSteps],
     bids: Sequence[PriceSteps],
+    available: BoolArray,
 ) -> BatteryOperation:
     """Plan the fleet on forecasts, or on actuals with perfect foresight."""
     reserves = reserve_market(config, inputs)
@@ -362,10 +398,17 @@ def _battery_plan(
             config, market, foreseen, thermal
         )
         schedules = plan_batteries(
-            config, market, foreseen, planning_offers, planning_bids
+            config,
+            market,
+            foreseen,
+            planning_offers,
+            planning_bids,
+            available,
         )
     else:
-        schedules = plan_batteries(config, market, inputs, offers, bids)
+        schedules = plan_batteries(
+            config, market, inputs, offers, bids, available
+        )
     return BatteryOperation.from_schedules(
         market.batteries, schedules, reserves
     )
@@ -410,6 +453,7 @@ def plan_batteries(
     inputs: ExogenousInputs,
     offers: Sequence[PriceSteps],
     bids: Sequence[PriceSteps],
+    available: BoolArray | None = None,
 ) -> list[BatterySchedule]:
     """Plan every battery's operation over the period, day by day.
 
@@ -430,6 +474,8 @@ def plan_batteries(
         Hourly inputs of the period, as the batteries foresee them.
     offers, bids : sequence of PriceSteps
         Offers and bids of all other participants, one stack per hour.
+    available : numpy.ndarray of bool, optional
+        Hours in which the batteries may operate; by default all.
 
     Returns
     -------
@@ -438,6 +484,8 @@ def plan_batteries(
     """
     settings = config.battery_optimiser
     n_hours = inputs.n_hours
+    if available is None:
+        available = np.ones(n_hours, dtype=bool)
     soc = [
         battery.initial_soc_share * battery.energy_mwh
         for battery in market.batteries
@@ -452,6 +500,7 @@ def plan_batteries(
             offers[start:stop],
             bids[start:stop],
             soc,
+            available[start:stop],
         )
         committed = [
             schedule.first_hours(min(settings.commit_hours, n_hours - start))
@@ -472,6 +521,7 @@ def _plan_window(
     offers: Sequence[PriceSteps],
     bids: Sequence[PriceSteps],
     initial_soc_mwh: Sequence[float],
+    available: BoolArray,
 ) -> list[BatterySchedule]:
     """Plan every battery over one horizon from the given charge."""
     settings = config.battery_optimiser
@@ -490,6 +540,7 @@ def _plan_window(
             settings,
             reserve_market(config, inputs),
             initial_soc_mwh,
+            available,
         )
         return list(plan.schedules)
     without_batteries = clear_period(
@@ -507,6 +558,7 @@ def _plan_window(
             without_batteries.price_aud_per_mwh,
             settings,
             initial_soc_mwh=soc,
+            available=available,
         )
         for battery, soc in zip(market.batteries, initial_soc_mwh, strict=True)
     ]
@@ -594,6 +646,7 @@ def clear_period(
     must_run_mw: float,
     battery_plan: BatteryOperation,
     thermal: ThermalConditions,
+    fleet_available: BoolArray | None = None,
 ) -> SimResult:
     """Clear the market in every hour, with the batteries' plan added.
 
@@ -613,6 +666,9 @@ def clear_period(
     thermal : ThermalConditions
         Outages and shifts already applied to the thermal offers,
         recorded with the result.
+    fleet_available : numpy.ndarray of bool, optional
+        Hours in which the fleet was allowed to operate, recorded with
+        the result; by default every hour.
 
     Returns
     -------
@@ -657,6 +713,11 @@ def clear_period(
         bids=cleared.bids,
         must_run_mw=must_run_mw,
         thermal=thermal,
+        fleet_available=(
+            np.ones(inputs.n_hours, dtype=bool)
+            if fleet_available is None
+            else np.asarray(fleet_available, dtype=bool)
+        ),
         battery_plan=battery_plan,
         price_cap_aud_per_mwh=caps,
         price_aud_per_mwh=cleared.price_aud_per_mwh,

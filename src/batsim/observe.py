@@ -24,7 +24,7 @@ from batsim.config import SimConfig
 from batsim.market.offers import PriceSteps
 from batsim.outcomes import curtailment_mw, net_discharge_mw
 from batsim.simulate import SimResult
-from batsim.types import FloatArray
+from batsim.types import BoolArray, FloatArray
 
 
 @dataclasses.dataclass(frozen=True)
@@ -49,14 +49,28 @@ class AnalystData:
         Price in the neighbouring region, AUD/MWh.
     import_mw, export_mw : numpy.ndarray of float
         Imports from and exports to the neighbouring region, MW.
+    import_limit_mw, export_limit_mw : numpy.ndarray of float
+        Interconnector limits on imports and exports, MW (published
+        by AEMO).
     wind_available_mw, solar_available_mw : numpy.ndarray of float
         Wind and solar output that could have been generated, MW.
+    forecast_demand_mw, forecast_wind_available_mw,
+    forecast_solar_available_mw : numpy.ndarray of float
+        AEMO's day-ahead forecasts of demand and of wind and solar
+        availability, MW (published).
     wind_dispatch_mw, solar_dispatch_mw : numpy.ndarray of float
         Dispatched wind and solar output, MW.
     thermal_dispatch_mw : numpy.ndarray of float
         Dispatched thermal output, MW.
+    thermal_committed_mw : numpy.ndarray of float
+        Registered capacity of thermal units generating, MW, as built
+        from published unit output.
     must_run_mw : float
         Thermal output that runs regardless of price, MW.
+    fleet_available : numpy.ndarray of bool
+        Hours in which the fleet was allowed to operate: every hour,
+        except in a switchback experiment, whose assignment the
+        experimenter knows.
     battery_names : tuple of str
         Battery names, in the order of the battery columns.
     battery_power_mw, battery_energy_mwh : numpy.ndarray of float
@@ -84,12 +98,19 @@ class AnalystData:
     neighbour_price_aud_per_mwh: FloatArray
     import_mw: FloatArray
     export_mw: FloatArray
+    import_limit_mw: FloatArray
+    export_limit_mw: FloatArray
     wind_available_mw: FloatArray
     solar_available_mw: FloatArray
+    forecast_demand_mw: FloatArray
+    forecast_wind_available_mw: FloatArray
+    forecast_solar_available_mw: FloatArray
     wind_dispatch_mw: FloatArray
     solar_dispatch_mw: FloatArray
     thermal_dispatch_mw: FloatArray
+    thermal_committed_mw: FloatArray
     must_run_mw: float
+    fleet_available: BoolArray
     battery_names: tuple[str, ...]
     battery_power_mw: FloatArray
     battery_energy_mwh: FloatArray
@@ -154,12 +175,21 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
         ),
         import_mw=_frozen(result.import_mw),
         export_mw=_frozen(result.export_mw),
+        import_limit_mw=_frozen(inputs.import_limit_mw),
+        export_limit_mw=_frozen(inputs.export_limit_mw),
         wind_available_mw=_frozen(inputs.wind_available_mw),
         solar_available_mw=_frozen(inputs.solar_available_mw),
+        forecast_demand_mw=_frozen(inputs.forecast_demand_mw),
+        forecast_wind_available_mw=_frozen(inputs.forecast_wind_available_mw),
+        forecast_solar_available_mw=_frozen(
+            inputs.forecast_solar_available_mw
+        ),
         wind_dispatch_mw=_frozen(result.wind_dispatch_mw),
         solar_dispatch_mw=_frozen(result.solar_dispatch_mw),
         thermal_dispatch_mw=_frozen(result.thermal_dispatch_mw),
+        thermal_committed_mw=_frozen(inputs.thermal_committed_mw),
         must_run_mw=result.must_run_mw,
+        fleet_available=_frozen(result.fleet_available),
         battery_names=names,
         battery_power_mw=_frozen(
             np.array([battery.power_mw for battery in batteries])

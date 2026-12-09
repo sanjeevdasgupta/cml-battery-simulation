@@ -14,20 +14,36 @@ response, it equals the short-run counterfactual. Following Karaduman
 (2021, MIT CEEPR Working Paper 2021-005), the difference between the
 factual and this counterfactual is the batteries' effect including
 the strategic response of other firms.
+
+Per battery (Hudgens and Halloran, 2008, Journal of the American
+Statistical Association 103(482), 832-842), two further runs remove
+one battery j:
+
+- with the other batteries' plans held fixed, re-clearing the factual
+  market: the difference is j's direct effect;
+- with the other batteries re-planning, re-running the simulation with
+  the same seeds: the difference is the total effect of removing j.
+  Its difference from the direct effect is the spillover through
+  prices.
 """
 
 from __future__ import annotations
 
+import dataclasses
+
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.offer_response import forecast_residual_demand_mw
 from batsim.config import SimConfig
+from batsim.inputs.days import InputDays
 from batsim.market.offers import without_owners
+from batsim.seeds import SeedBundle
 from batsim.simulate import (
     BatteryOperation,
     SimResult,
     ThermalConditions,
     build_offers_and_bids,
     clear_period,
+    run_simulation,
 )
 
 
@@ -99,3 +115,78 @@ def long_run_counterfactual(
         BatteryOperation.none(inputs.n_hours),
         thermal,
     )
+
+
+def without_battery_fixed(
+    factual: SimResult, config: SimConfig, battery: str
+) -> SimResult:
+    """Clear the factual market again without one battery.
+
+    Every other battery keeps its factual plan, and every other
+    participant its factual offers.
+
+    Parameters
+    ----------
+    factual : SimResult
+        Factual run.
+    config : SimConfig
+        Simulation configuration (price limits).
+    battery : str
+        Name of the battery removed.
+
+    Returns
+    -------
+    SimResult
+        Hourly outcome without the battery.
+    """
+    batteries = factual.battery_plan.names
+    offers = [without_owners(stack, batteries) for stack in factual.offers]
+    bids = [without_owners(stack, batteries) for stack in factual.bids]
+    return clear_period(
+        config,
+        factual.inputs,
+        offers,
+        bids,
+        factual.must_run_mw,
+        factual.battery_plan.without(battery),
+        factual.thermal,
+    )
+
+
+def without_battery_adapted(
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    seed: int,
+    battery: str,
+) -> SimResult:
+    """Simulate the replication again without one battery.
+
+    The other batteries re-plan, with the replication's inputs and
+    random numbers.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components, including the full fleet.
+    days : InputDays
+        Historical days the inputs are drawn from.
+    seed : int
+        Replication seed, shared with the factual run.
+    battery : str
+        Name of the battery removed.
+
+    Returns
+    -------
+    SimResult
+        Outcome of the run without the battery.
+    """
+    if battery not in {b.name for b in market.batteries}:
+        raise ValueError(f"no battery named {battery!r}")
+    smaller = dataclasses.replace(
+        market,
+        batteries=tuple(b for b in market.batteries if b.name != battery),
+    )
+    return run_simulation(config, smaller, days, SeedBundle.from_seed(seed))

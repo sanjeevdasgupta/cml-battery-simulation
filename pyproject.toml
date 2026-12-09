@@ -11,6 +11,7 @@ dependencies = [
     "pyyaml>=6.0",
     "highspy>=1.8",
     "statsmodels>=0.14",
+    "lightgbm>=4.5",
 ]
 
 [dependency-groups]

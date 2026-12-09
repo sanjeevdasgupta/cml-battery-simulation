@@ -3,14 +3,15 @@
 Usage::
 
     uv run python scripts/run_montecarlo.py [CONFIG] [--scenario NAME]
-        [--out FOLDER]
+        [--battery-effects] [--out FOLDER]
 
 Runs one scenario (default S0, see ``batsim.scenarios``) and writes
 three files to the output folder, named with today's date and the
-scenario:
-the result of every replication, the performance summary, and the
-run's metadata (configuration and data hashes, seed, package version,
-and the calibrated market components).
+scenario: the result of every replication, the performance summary,
+and the run's metadata (configuration and data hashes, seed, package
+version, and the calibrated market components). With
+``--battery-effects`` it also writes each battery's true direct, total
+and spillover effects.
 """
 
 from __future__ import annotations
@@ -30,7 +31,10 @@ from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import hourly_inputs_path, read_processed
 from batsim.evaluation.metrics import summarise
-from batsim.evaluation.montecarlo import run_monte_carlo
+from batsim.evaluation.montecarlo import (
+    run_battery_effects,
+    run_monte_carlo,
+)
 from batsim.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +59,11 @@ def main() -> None:
         help="scenario to run (default: S0)",
     )
     parser.add_argument(
+        "--battery-effects",
+        action="store_true",
+        help="also compute each battery's direct and spillover effects",
+    )
+    parser.add_argument(
         "--out",
         default=ROOT / "results",
         type=Path,
@@ -77,6 +86,10 @@ def main() -> None:
     )
     results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
+    if args.battery_effects:
+        run_battery_effects(config, market, days).to_csv(
+            args.out / f"{prefix}_battery_effects.csv", index=False
+        )
     data_file = hourly_inputs_path(config.data, ROOT)
     metadata = {
         "config_file": str(args.config),

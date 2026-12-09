@@ -29,7 +29,7 @@ from scipy import sparse
 
 from batsim.agents.battery import Battery
 from batsim.config import BatteryOptimiserConfig
-from batsim.types import FloatArray, IntArray
+from batsim.types import BoolArray, FloatArray, IntArray
 
 
 @dataclasses.dataclass(frozen=True)
@@ -147,6 +147,7 @@ def optimise_schedule(
     settings: BatteryOptimiserConfig,
     solver_options: Mapping[str, bool | int | float | str] | None = None,
     initial_soc_mwh: float | None = None,
+    available: BoolArray | None = None,
 ) -> BatterySchedule:
     """Find the profit-maximising schedule for known hourly prices.
 
@@ -165,6 +166,8 @@ def optimise_schedule(
         State of charge at the start, MWh; by default the battery's
         initial share of its energy capacity. Either way the battery
         must end at least as full as that initial share.
+    available : numpy.ndarray of bool, optional
+        Hours in which the battery may operate; by default all.
 
     Returns
     -------
@@ -178,7 +181,9 @@ def optimise_schedule(
     """
     prices = np.asarray(prices_aud_per_mwh, dtype=np.float64)
     columns = _Columns(len(prices), settings.degradation_segments)
-    model = _build_model(battery, prices, settings, columns, initial_soc_mwh)
+    model = _build_model(
+        battery, prices, settings, columns, initial_soc_mwh, available
+    )
     solver = highspy.Highs()
     solver.setOptionValue("output_flag", False)
     solver.setOptionValue("mip_rel_gap", settings.mip_relative_gap)
@@ -215,6 +220,7 @@ def _build_model(
     settings: BatteryOptimiserConfig,
     columns: _Columns,
     initial_soc_mwh: float | None,
+    available: BoolArray | None,
 ) -> highspy.HighsLp:
     """Assemble the mixed-integer program in HiGHS form."""
     n_hours, n_segments = columns.n_hours, columns.n_segments
@@ -236,8 +242,13 @@ def _build_model(
     # Bounds.
     lower = np.zeros(columns.total)
     upper = np.zeros(columns.total)
-    upper[columns.charge] = power
-    upper[columns.discharge] = power / n_segments
+    on = (
+        np.ones(n_hours)
+        if available is None
+        else np.asarray(available, dtype=np.float64)
+    )
+    upper[columns.charge] = power * on
+    upper[columns.discharge] = np.repeat(power / n_segments * on, n_segments)
     upper[columns.is_charging] = 1.0
     soc_min = battery.soc_min_share * battery.energy_mwh
     soc_max = battery.soc_max_share * battery.energy_mwh

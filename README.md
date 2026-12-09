@@ -40,7 +40,7 @@ the tests and the study run without downloading anything:
 
 | File | Contents |
 | --- | --- |
-| `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price, the limits on flows into and out of South Australia over its interconnectors, AEMO's day-ahead forecasts of demand and of wind and solar availability, the prices of reserve capacity (FCAS) to raise and to lower output, and the capacity the batteries had enabled for reserves |
+| `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price, the limits on flows into and out of South Australia over its interconnectors, AEMO's day-ahead forecasts of demand and of wind and solar availability, the prices of reserve capacity (FCAS) to raise and to lower output, the capacity the batteries had enabled for reserves, and the registered capacity of thermal units generating (committed capacity) |
 | `units.csv` | Each South Australian unit: its category (wind, solar, battery, thermal, other) and how it was classified, its maximum output and storage capacity, and its first and last dispatch in the data period |
 | `coverage.csv` | Per month, the hours expected, the hours with all 12 five-minute intervals, and the share of hours missing for each series |
 | `renewable_offers.csv` | For each sampled month, the available wind and solar output offered at each price in their bids |

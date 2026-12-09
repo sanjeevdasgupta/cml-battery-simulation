@@ -43,6 +43,7 @@ SERIES = (
     "lower_limit_mw",
     "raise_regulation_share",
     "lower_regulation_share",
+    "thermal_committed_mw",
 )
 
 
@@ -82,6 +83,10 @@ class ExogenousInputs:
     raise_regulation_share, lower_regulation_share : numpy.ndarray of float
         Share of that enabled capacity that was regulation, which is
         called on to deliver energy (0 to 1).
+    thermal_committed_mw : numpy.ndarray of float
+        Registered capacity of the thermal units generating in the
+        historical hour, MW: committed capacity as an analyst can
+        build it from published unit output.
     source_days : numpy.ndarray of datetime64[D]
         Historical day each simulated day was drawn from.
     """
@@ -103,6 +108,7 @@ class ExogenousInputs:
     lower_limit_mw: FloatArray
     raise_regulation_share: FloatArray
     lower_regulation_share: FloatArray
+    thermal_committed_mw: FloatArray
     source_days: npt.NDArray[np.datetime64]
 
     def __post_init__(self) -> None:
@@ -125,6 +131,7 @@ class ExogenousInputs:
             self.lower_limit_mw,
             self.raise_regulation_share,
             self.lower_regulation_share,
+            self.thermal_committed_mw,
         )
         if any(len(values) != n_hours for values in series):
             raise ValueError("all input series must have the same length")
@@ -272,6 +279,7 @@ def draw_inputs(
         lower_limit_mw=values[:, 13].copy(),
         raise_regulation_share=values[:, 14].copy(),
         lower_regulation_share=values[:, 15].copy(),
+        thermal_committed_mw=values[:, 16].copy(),
         source_days=pool.days[chosen],
     )
 
