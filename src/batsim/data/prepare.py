@@ -87,13 +87,21 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         data.region,
         data.neighbour_region,
     )
+    links = pd.read_parquet(extracts / "interconnectors.parquet")
     totals = []
     spans = []
     for month in month_starts(start.date(), end.date()):
         dispatch = pd.read_parquet(
             extracts / f"unit_dispatch_{month:%Y-%m}.parquet"
         )
-        totals.append(interval_unit_totals(dispatch, units))
+        flows = pd.read_parquet(
+            extracts / f"interconnector_flows_{month:%Y-%m}.parquet"
+        )
+        totals.append(
+            interval_unit_totals(dispatch, units).join(
+                interval_link_limits(flows, links, data.region), how="outer"
+            )
+        )
         spans.append(dispatch_span(dispatch))
     unit_intervals = pd.concat(totals)
     span = (
@@ -336,6 +344,63 @@ def hourly_region_series(
         {"RRP": "neighbour_price_aud_per_mwh"},
     )
     return regional.join([own, other, intervals], how="outer")
+
+
+def interval_link_limits(
+    flows: pd.DataFrame, links: pd.DataFrame, region: str
+) -> pd.DataFrame:
+    """Sum the region's interconnector limits per interval.
+
+    AEMO reports, for each interconnector and interval, the target
+    flow (``MWFLOW``, positive from ``REGIONFROM`` to ``REGIONTO``)
+    and the "Calculated export limit applying to energy only"
+    (``EXPORTLIMIT``, in the positive direction) and "Calculated
+    import limit applying to energy only" (``IMPORTLIMIT``, in the
+    negative direction, as a negative flow) (AEMO, MMS Data Model,
+    table DISPATCHINTERCONNECTORRES,
+    https://visualisations.aemo.com.au/aemo/nemweb/MMSDataModelReport/Electricity/MMS%20Data%20Model%20Report_files/MMS_127.htm).
+    Each link's limits are turned into limits on flow into and out of
+    the region and summed over the region's links. A limit that would
+    force flow in one direction is treated as zero.
+
+    Parameters
+    ----------
+    flows : pandas.DataFrame
+        ``SETTLEMENTDATE``, ``INTERCONNECTORID``, ``INTERVENTION``,
+        ``MWFLOW``, ``EXPORTLIMIT`` and ``IMPORTLIMIT``.
+    links : pandas.DataFrame
+        ``INTERCONNECTORID``, ``REGIONFROM`` and ``REGIONTO``.
+    region : str
+        Region identifier, for example ``"SA1"``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by interval end, with ``import_limit_mw``,
+        ``export_limit_mw`` and ``link_import_mw`` (net flow into the
+        region over the links, MW).
+    """
+    ends = links.drop_duplicates("INTERCONNECTORID", keep="last").set_index(
+        "INTERCONNECTORID"
+    )[["REGIONFROM", "REGIONTO"]]
+    frame = _regular_run(flows)
+    link = frame["INTERCONNECTORID"]
+    from_region = link.map(ends["REGIONFROM"]) == region
+    to_region = link.map(ends["REGIONTO"]) == region
+    frame = frame.loc[from_region | to_region]
+    into_region = to_region.loc[frame.index].to_numpy()
+    flow = pd.to_numeric(frame["MWFLOW"]).to_numpy()
+    forward = pd.to_numeric(frame["EXPORTLIMIT"]).clip(lower=0.0).to_numpy()
+    reverse = (-pd.to_numeric(frame["IMPORTLIMIT"])).clip(lower=0.0).to_numpy()
+    totals = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": pd.to_datetime(frame["SETTLEMENTDATE"]),
+            "import_limit_mw": np.where(into_region, forward, reverse),
+            "export_limit_mw": np.where(into_region, reverse, forward),
+            "link_import_mw": np.where(into_region, flow, -flow),
+        }
+    )
+    return totals.groupby("SETTLEMENTDATE").sum()
 
 
 def dispatch_span(unit_dispatch: pd.DataFrame) -> pd.DataFrame:
@@ -631,7 +696,12 @@ def _regular_run(frame: pd.DataFrame) -> pd.DataFrame:
         frame = frame.loc[pd.to_numeric(frame["INTERVENTION"]) == REGULAR_RUN]
     keys = [
         column
-        for column in ("SETTLEMENTDATE", "REGIONID", "DUID")
+        for column in (
+            "SETTLEMENTDATE",
+            "REGIONID",
+            "DUID",
+            "INTERCONNECTORID",
+        )
         if column in frame
     ]
     return frame.drop_duplicates(subset=keys)

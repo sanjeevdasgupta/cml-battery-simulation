@@ -31,6 +31,9 @@ SERIES = (
     "wind_available_mw",
     "solar_available_mw",
     "neighbour_price_aud_per_mwh",
+    "price_shock_aud_per_mwh",
+    "import_limit_mw",
+    "export_limit_mw",
 )
 
 
@@ -51,6 +54,12 @@ class ExogenousInputs:
         MW.
     neighbour_price_aud_per_mwh : numpy.ndarray of float
         Price in the neighbouring region, AUD/MWh.
+    price_shock_aud_per_mwh : numpy.ndarray of float
+        Part of the price the thermal offer curve does not explain,
+        AUD/MWh; shifts thermal offers when price shocks are on.
+    import_limit_mw, export_limit_mw : numpy.ndarray of float
+        Limits on flow into and out of the region over its
+        interconnectors, MW.
     source_days : numpy.ndarray of datetime64[D]
         Historical day each simulated day was drawn from.
     """
@@ -60,6 +69,9 @@ class ExogenousInputs:
     wind_available_mw: FloatArray
     solar_available_mw: FloatArray
     neighbour_price_aud_per_mwh: FloatArray
+    price_shock_aud_per_mwh: FloatArray
+    import_limit_mw: FloatArray
+    export_limit_mw: FloatArray
     source_days: npt.NDArray[np.datetime64]
 
     def __post_init__(self) -> None:
@@ -70,6 +82,9 @@ class ExogenousInputs:
             self.wind_available_mw,
             self.solar_available_mw,
             self.neighbour_price_aud_per_mwh,
+            self.price_shock_aud_per_mwh,
+            self.import_limit_mw,
+            self.export_limit_mw,
         )
         if any(len(values) != n_hours for values in series):
             raise ValueError("all input series must have the same length")
@@ -115,7 +130,8 @@ def load_input_days(
     Parameters
     ----------
     hourly : pandas.DataFrame
-        Hourly inputs indexed by hour start.
+        Hourly inputs indexed by hour start, with a
+        ``price_shock_aud_per_mwh`` column.
     data : DataConfig
         Data period.
     n_days : int
@@ -126,6 +142,10 @@ def load_input_days(
     -------
     InputDays
     """
+    first = np.datetime64(data.period_start, "D")
+    last = np.datetime64(data.period_end, "D") - np.timedelta64(n_days, "D")
+    if last < first:
+        raise ValueError("the data period is shorter than a simulated period")
     period = data_period(hourly, data)
     hours = pd.DatetimeIndex(period.index)
     counts = pd.Series(1, index=hours).groupby(hours.floor("D")).sum()
@@ -136,10 +156,6 @@ def load_input_days(
         .to_numpy(dtype=np.float64)
         .reshape(len(complete), HOURS_PER_DAY, len(SERIES))
     )
-    first = np.datetime64(data.period_start, "D")
-    last = np.datetime64(data.period_end, "D") - np.timedelta64(n_days, "D")
-    if last < first:
-        raise ValueError("the data period is shorter than a simulated period")
     return InputDays(
         days=complete.to_numpy().astype("datetime64[D]"),
         values=values,
@@ -188,6 +204,9 @@ def draw_inputs(
         wind_available_mw=values[:, 1].copy(),
         solar_available_mw=values[:, 2].copy(),
         neighbour_price_aud_per_mwh=values[:, 3].copy(),
+        price_shock_aud_per_mwh=values[:, 4].copy(),
+        import_limit_mw=values[:, 5].copy(),
+        export_limit_mw=values[:, 6].copy(),
         source_days=pool.days[chosen],
     )
 

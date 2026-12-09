@@ -149,3 +149,23 @@ def test_same_seed_gives_same_run(
 def test_results_are_read_only(factual: SimResult) -> None:
     with pytest.raises(ValueError):
         factual.price_aud_per_mwh[0] = 0.0
+
+
+def test_price_shocks_shift_thermal_offers(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    shocked = dataclasses.replace(
+        config,
+        price_shocks=dataclasses.replace(config.price_shocks, enabled=True),
+    )
+    plain = run_simulation(config, market, days, SeedBundle.from_seed(21))
+    with_shocks = run_simulation(
+        shocked, market, days, SeedBundle.from_seed(21)
+    )
+    hour = int(np.argmax(np.abs(plain.inputs.price_shock_aud_per_mwh)))
+    shock = plain.inputs.price_shock_aud_per_mwh[hour]
+    first = plain.offers[hour].owners == "thermal_2"
+    before = plain.offers[hour].prices_aud_per_mwh[first][0]
+    after = with_shocks.offers[hour].prices_aud_per_mwh[first][0]
+    cap = plain.price_cap_aud_per_mwh[hour]
+    assert after == pytest.approx(np.clip(before + shock, -1000.0, cap))

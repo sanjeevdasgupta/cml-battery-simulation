@@ -70,6 +70,15 @@ UNIT_COLUMNS = [
     "LOWERREG",
 ]
 
+INTERCONNECTOR_COLUMNS = [
+    "SETTLEMENTDATE",
+    "INTERCONNECTORID",
+    "INTERVENTION",
+    "MWFLOW",
+    "EXPORTLIMIT",
+    "IMPORTLIMIT",
+]
+
 
 def download_data(data: DataConfig, project_root: Path) -> None:
     """Download every table needed for calibration and inputs.
@@ -108,6 +117,22 @@ def download_data(data: DataConfig, project_root: Path) -> None:
             filter_values=tuple(filters.values()) or None,
             fformat="parquet",
             keep_csv=False,
+        )
+        return frame
+
+    def compile_all_columns(
+        table: str, first: datetime.date, stop: datetime.date
+    ) -> pd.DataFrame:
+        # NEMOSIS keeps only its default columns in its own cache
+        # format; other columns need every column, read from CSV.
+        frame: pd.DataFrame = dynamic_data_compiler(
+            nemosis_time(first),
+            nemosis_time(stop),
+            table,
+            str(cache),
+            select_columns="all",
+            fformat="csv",
+            keep_csv=True,
         )
         return frame
 
@@ -159,6 +184,24 @@ def download_data(data: DataConfig, project_root: Path) -> None:
                 {"DUID": duids},
             ),
         )
+    links = _save_once(
+        extracts / "interconnectors.parquet",
+        functools.partial(
+            compile_table, "INTERCONNECTOR", start, end, None, {}
+        ),
+    )
+    region_links = region_interconnectors(links, data.region)
+    logger.info("interconnectors of %s: %s", data.region, region_links)
+    for month in month_starts(start, end):
+        _save_once(
+            extracts / f"interconnector_flows_{month:%Y-%m}.parquet",
+            functools.partial(
+                _interconnector_extract,
+                compile_all_columns,
+                month,
+                region_links,
+            ),
+        )
     for label in data.offer_sample_months:
         month = datetime.date.fromisoformat(f"{label}-01")
         for table in ("BIDDAYOFFER_D", "BIDPEROFFER_D"):
@@ -196,6 +239,43 @@ def region_duids(unit_details: pd.DataFrame, region: str) -> list[str]:
     """
     in_region = unit_details.loc[unit_details["REGIONID"] == region, "DUID"]
     return sorted(set(in_region.astype(str)))
+
+
+def region_interconnectors(links: pd.DataFrame, region: str) -> list[str]:
+    """Return the interconnectors with one end in ``region``.
+
+    Parameters
+    ----------
+    links : pandas.DataFrame
+        AEMO interconnector list with ``INTERCONNECTORID``,
+        ``REGIONFROM`` and ``REGIONTO``.
+    region : str
+        Region identifier, for example ``"SA1"``.
+
+    Returns
+    -------
+    list of str
+        Sorted interconnector identifiers.
+    """
+    touches = (links["REGIONFROM"] == region) | (links["REGIONTO"] == region)
+    return sorted(set(links.loc[touches, "INTERCONNECTORID"].astype(str)))
+
+
+def _interconnector_extract(
+    compile_all_columns: Callable[
+        [str, datetime.date, datetime.date], pd.DataFrame
+    ],
+    month: datetime.date,
+    links: list[str],
+) -> pd.DataFrame:
+    """One month of flows and limits of the given interconnectors."""
+    flows = compile_all_columns(
+        "DISPATCHINTERCONNECTORRES", month, next_month(month)
+    )
+    selected = flows.loc[
+        flows["INTERCONNECTORID"].isin(links), INTERCONNECTOR_COLUMNS
+    ]
+    return selected.reset_index(drop=True)
 
 
 def month_starts(

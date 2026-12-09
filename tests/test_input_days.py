@@ -14,7 +14,7 @@ from batsim.inputs.days import (
 
 
 def test_pool_holds_only_complete_days(days: InputDays) -> None:
-    assert days.values.shape == (len(days.days), HOURS_PER_DAY, 4)
+    assert days.values.shape == (len(days.days), HOURS_PER_DAY, 7)
     assert not np.isnan(days.values).any()
     # 30 September 2025 has missing hours and is left out.
     assert np.datetime64("2025-09-30") not in days.days

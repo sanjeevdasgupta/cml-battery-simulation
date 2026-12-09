@@ -22,7 +22,7 @@ from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.naive import NaiveRegression
 from batsim.inputs.days import InputDays
 from batsim.observe import observe
-from batsim.outcomes import OUTCOMES, hourly_outcome
+from batsim.outcomes import OUTCOMES, hourly_outcome, outcome_hours
 from batsim.seeds import SeedBundle, replication_seed
 from batsim.simulate import SimResult, run_simulation
 
@@ -80,8 +80,8 @@ def true_effect(
     Returns
     -------
     float
-        Average over hours of the factual minus the counterfactual
-        outcome.
+        Average over the outcome's hours of the factual minus the
+        counterfactual outcome.
     """
     with_batteries = hourly_outcome(
         outcome, factual.price_aud_per_mwh, factual.curtailment_mw
@@ -91,7 +91,8 @@ def true_effect(
         counterfactual.price_aud_per_mwh,
         counterfactual.curtailment_mw,
     )
-    return float((with_batteries - without).mean())
+    hours = outcome_hours(outcome, factual.inputs.timestamps)
+    return float((with_batteries - without)[hours].mean())
 
 
 def run_replication(

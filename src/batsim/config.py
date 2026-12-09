@@ -166,6 +166,22 @@ class ThermalSupplyConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class PriceShockConfig:
+    """Residual price shocks on thermal offers (scenario S1b).
+
+    Attributes
+    ----------
+    enabled : bool
+        Whether thermal offer prices are shifted by each hour's shock.
+    scale : float
+        Factor applied to the shocks.
+    """
+
+    enabled: bool
+    scale: float
+
+
+@dataclasses.dataclass(frozen=True)
 class InterconnectorConfig:
     """How the link to the neighbouring region is calibrated to data.
 
@@ -393,6 +409,8 @@ class SimConfig:
         Historical data used for calibration and as inputs.
     thermal_supply : ThermalSupplyConfig
         Calibration of the thermal offer stack.
+    price_shocks : PriceShockConfig
+        Residual price shocks on thermal offers.
     interconnector : InterconnectorConfig
         Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
@@ -413,6 +431,7 @@ class SimConfig:
     market: MarketConfig
     data: DataConfig
     thermal_supply: ThermalSupplyConfig
+    price_shocks: PriceShockConfig
     interconnector: InterconnectorConfig
     renewables: RenewableConfig
     battery_fleet: BatteryFleetConfig
@@ -455,6 +474,10 @@ class SimConfig:
         )
         self._check_data()
         self._check_thermal_supply()
+        _require(
+            self.price_shocks.scale >= 0,
+            "price_shocks.scale must be non-negative",
+        )
         _require(
             0.0 < self.interconnector.unconstrained_share < 1.0,
             "interconnector.unconstrained_share must be in (0, 1)",
@@ -672,6 +695,10 @@ def _convert(hint: Any, raw: Any, path: str) -> Any:
     if hint is int:
         if isinstance(raw, bool) or not isinstance(raw, int):
             raise ConfigError(f"{path}: expected an integer")
+        return raw
+    if hint is bool:
+        if not isinstance(raw, bool):
+            raise ConfigError(f"{path}: expected true or false")
         return raw
     if hint is str:
         if not isinstance(raw, str):

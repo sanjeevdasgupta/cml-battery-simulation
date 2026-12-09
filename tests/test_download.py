@@ -7,6 +7,7 @@ from batsim.data.download import (
     nemosis_time,
     next_month,
     region_duids,
+    region_interconnectors,
 )
 
 
@@ -37,3 +38,14 @@ def test_region_duids_selects_region_without_duplicates() -> None:
         }
     )
     assert region_duids(unit_details, "SA1") == ["A", "B"]
+
+
+def test_region_interconnectors_have_one_end_in_the_region() -> None:
+    links = pd.DataFrame(
+        {
+            "INTERCONNECTORID": ["V-SA", "N-Q", "SA-N"],
+            "REGIONFROM": ["VIC1", "NSW1", "SA1"],
+            "REGIONTO": ["SA1", "QLD1", "NSW1"],
+        }
+    )
+    assert region_interconnectors(links, "SA1") == ["SA-N", "V-SA"]

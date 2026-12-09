@@ -245,50 +245,57 @@ def battery_steps(
 
 @dataclasses.dataclass(frozen=True)
 class InterconnectorLink:
-    """Trade with the neighbouring region over one aggregated link.
+    """Trade with the neighbouring region over the region's links.
+
+    The links' limits change from hour to hour and are part of the
+    hourly inputs; the link itself is described by its price margins
+    and a factor on those limits.
 
     Attributes
     ----------
-    import_limit_mw, export_limit_mw : float
-        Largest import into and export out of the region, MW.
     import_margin_aud_per_mwh : float
         Amount by which the regional price must exceed the
         neighbour's price for electricity to be imported, AUD/MWh.
     export_margin_aud_per_mwh : float
         Amount by which the regional price must fall below the
         neighbour's price for electricity to be exported, AUD/MWh.
+    limit_scale : float
+        Factor applied to the hourly import and export limits.
     """
 
-    import_limit_mw: float
-    export_limit_mw: float
     import_margin_aud_per_mwh: float
     export_margin_aud_per_mwh: float
+    limit_scale: float
 
     def __post_init__(self) -> None:
-        """Check that the limits are non-negative."""
-        if self.import_limit_mw < 0 or self.export_limit_mw < 0:
-            raise ValueError("interconnector limits must be non-negative")
+        """Check that the limit factor is non-negative."""
+        if self.limit_scale < 0:
+            raise ValueError("limit_scale must be non-negative")
 
 
 def interconnector_steps(
     link: InterconnectorLink,
     neighbour_price_aud_per_mwh: float,
+    import_limit_mw: float,
+    export_limit_mw: float,
     price_floor_aud_per_mwh: float,
     price_cap_aud_per_mwh: float,
 ) -> tuple[PriceSteps, PriceSteps]:
     """Offer imports and bid for exports at the neighbour's price.
 
     Imports are offered at the neighbour's price plus the import
-    margin, up to the import limit, and exports are bid at the
-    neighbour's price minus the export margin, up to the export limit.
-    Both prices are kept within the price floor and cap.
+    margin, up to this hour's import limit, and exports are bid at the
+    neighbour's price minus the export margin, up to this hour's
+    export limit. Both prices are kept within the price floor and cap.
 
     Parameters
     ----------
     link : InterconnectorLink
-        Limits and price margins of the link.
+        Price margins and limit factor of the link.
     neighbour_price_aud_per_mwh : float
         Neighbouring region's price this hour, AUD/MWh.
+    import_limit_mw, export_limit_mw : float
+        Limits on flow into and out of the region this hour, MW.
     price_floor_aud_per_mwh, price_cap_aud_per_mwh : float
         Market price floor and cap this hour, AUD/MWh.
 
@@ -308,14 +315,49 @@ def interconnector_steps(
         neighbour_price_aud_per_mwh - link.export_margin_aud_per_mwh, *limits
     )
     offers = PriceSteps(
-        np.array([import_price]), np.array([link.import_limit_mw]), owner
+        np.array([import_price]),
+        np.array([link.limit_scale * max(import_limit_mw, 0.0)]),
+        owner,
     )
     bids = PriceSteps(
         np.array([export_price]),
-        np.array([link.export_limit_mw]),
+        np.array([link.limit_scale * max(export_limit_mw, 0.0)]),
         owner.copy(),
     )
     return offers, bids
+
+
+def shifted(
+    steps: PriceSteps,
+    shift_aud_per_mwh: float,
+    price_floor_aud_per_mwh: float,
+    price_cap_aud_per_mwh: float,
+) -> PriceSteps:
+    """Return the steps with every price moved by the same amount.
+
+    Parameters
+    ----------
+    steps : PriceSteps
+        Offers or bids.
+    shift_aud_per_mwh : float
+        Amount added to every price, AUD/MWh.
+    price_floor_aud_per_mwh, price_cap_aud_per_mwh : float
+        Market price floor and cap, AUD/MWh; shifted prices are kept
+        within them.
+
+    Returns
+    -------
+    PriceSteps
+    """
+    return PriceSteps(
+        np.clip(
+            steps.prices_aud_per_mwh + shift_aud_per_mwh,
+            price_floor_aud_per_mwh,
+            price_cap_aud_per_mwh,
+        ),
+        steps.quantities_mw,
+        steps.owners,
+    )
 
 
 def without_owners(steps: PriceSteps, owners: Sequence[str]) -> PriceSteps:

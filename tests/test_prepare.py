@@ -14,6 +14,7 @@ from batsim.data.prepare import (
     dispatch_span,
     hour_start,
     hourly_region_series,
+    interval_link_limits,
     interval_unit_totals,
 )
 
@@ -209,3 +210,30 @@ def test_dispatch_span_ignores_idle_intervals() -> None:
     assert list(span.index) == ["A"]
     assert span.loc["A", "first_dispatch"] == ends[1]
     assert span.loc["A", "last_dispatch"] == ends[2]
+
+
+def test_link_limits_are_summed_in_each_direction() -> None:
+    end = pd.Timestamp("2025-01-01 00:05")
+    links = pd.DataFrame(
+        {
+            "INTERCONNECTORID": ["V-SA", "SA-X", "V-N"],
+            "REGIONFROM": ["VIC1", "SA1", "VIC1"],
+            "REGIONTO": ["SA1", "X1", "NSW1"],
+        }
+    )
+    flows = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": [end] * 3,
+            "INTERCONNECTORID": ["V-SA", "SA-X", "V-N"],
+            "INTERVENTION": 0,
+            # V-SA flows 300 MW into SA; SA-X flows 50 MW into SA.
+            "MWFLOW": [300.0, -50.0, 999.0],
+            "EXPORTLIMIT": [600.0, 150.0, 999.0],
+            "IMPORTLIMIT": [-500.0, -100.0, -999.0],
+        }
+    )
+    totals = interval_link_limits(flows, links, "SA1").loc[end]
+    # Into SA: 600 on V-SA plus 100 on SA-X; out of SA: 500 plus 150.
+    assert totals["import_limit_mw"] == pytest.approx(700.0)
+    assert totals["export_limit_mw"] == pytest.approx(650.0)
+    assert totals["link_import_mw"] == pytest.approx(350.0)

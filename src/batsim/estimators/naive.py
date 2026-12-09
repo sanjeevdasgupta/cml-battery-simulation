@@ -21,12 +21,13 @@ from __future__ import annotations
 import time
 
 import numpy as np
+import numpy.typing as npt
 import statsmodels.api as sm
 from scipy import stats
 
 from batsim.estimators.base import EstimateResult
 from batsim.observe import AnalystData
-from batsim.outcomes import hourly_outcome
+from batsim.outcomes import hourly_outcome, outcome_hours
 from batsim.types import FloatArray
 
 HOURS_PER_DAY = 24
@@ -65,11 +66,12 @@ class NaiveRegression:
             Estimate, Newey-West standard error and confidence interval.
         """
         start = time.perf_counter()
+        hours = outcome_hours(outcome, data.timestamps)
         y = hourly_outcome(
             outcome, data.price_aud_per_mwh, data.curtailment_mw
-        )
-        net = data.fleet_net_discharge_mw
-        design = _design_matrix(data, net)
+        )[hours]
+        design = _design_matrix(data, data.fleet_net_discharge_mw, hours)
+        net = data.fleet_net_discharge_mw[hours]
         fit = sm.OLS(y, design).fit(
             cov_type="HAC", cov_kwds={"maxlags": self.hac_max_lags}
         )
@@ -90,16 +92,20 @@ class NaiveRegression:
         )
 
 
-def _design_matrix(data: AnalystData, net: FloatArray) -> FloatArray:
+def _design_matrix(
+    data: AnalystData, net: FloatArray, hours: npt.NDArray[np.bool_]
+) -> FloatArray:
     """Net discharge, residual demand and one dummy per hour of day.
 
-    The hour-of-day dummies replace the constant. Net discharge is the
-    first column.
+    Only the rows of ``hours`` are kept. The hour-of-day dummies
+    replace the constant; dummies of hours not present are dropped.
+    Net discharge is the first column.
     """
     residual_demand = (
         data.demand_mw - data.wind_available_mw - data.solar_available_mw
-    )
-    hour = data.timestamps.astype(np.int64) % HOURS_PER_DAY
+    )[hours]
+    net = net[hours]
+    hour = data.timestamps[hours].astype(np.int64) % HOURS_PER_DAY
     hour_dummies = (hour[:, np.newaxis] == np.arange(HOURS_PER_DAY)).astype(
         np.float64
     )

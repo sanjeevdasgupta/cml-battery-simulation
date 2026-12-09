@@ -7,7 +7,10 @@ import pytest
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.supply_curve import CUBIC, PIECEWISE_LINEAR
-from batsim.calibration.thermal import calibrate_thermal_supply
+from batsim.calibration.thermal import (
+    calibrate_thermal_supply,
+    thermal_price_shocks,
+)
 from batsim.config import DataConfig, SimConfig, ThermalSupplyConfig
 
 
@@ -109,3 +112,18 @@ def test_calibrated_market_can_be_saved_as_json(
     saved = json.loads(json.dumps(dataclasses.asdict(market)))
     assert saved["thermal"]["must_run_mw"] == market.thermal.must_run_mw
     assert len(saved["thermal"]["blocks"]) == len(market.thermal.blocks)
+
+
+def test_price_shocks_are_what_the_curve_misses(
+    hourly_line: pd.DataFrame, data: DataConfig
+) -> None:
+    rng = np.random.default_rng(5)
+    noise = rng.normal(0.0, 30.0, len(hourly_line))
+    noisy = hourly_line.assign(
+        price_aud_per_mwh=hourly_line["price_aud_per_mwh"] + noise
+    )
+    shocks = thermal_price_shocks(noisy, data, _supply())
+    # The fitted line is close to the true one, so the shocks are
+    # close to the noise added to the prices.
+    assert np.corrcoef(shocks.to_numpy(), noise)[0, 1] > 0.99
+    assert abs(shocks.mean()) < 1e-6

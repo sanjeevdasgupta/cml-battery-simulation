@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from batsim.calibration.supply_curve import (
+    PriceCurveFit,
     fit_price_curve,
     thermal_net_load,
 )
@@ -62,13 +63,7 @@ def calibrate_thermal_supply(
     ThermalSupply
     """
     period = data_period(hourly, data)
-    load = thermal_net_load(period)
-    fit = fit_price_curve(
-        period["price_aud_per_mwh"],
-        load,
-        supply.curve_form,
-        supply.curve_segments,
-    )
+    fit, load = _fit_curve(period, supply)
     level = float(fit.day_effects.mean())
     must_run = float(
         period["thermal_dispatch_mw"].quantile(supply.must_run_quantile)
@@ -104,6 +99,54 @@ def calibrate_thermal_supply(
         )
     )
     return ThermalSupply(must_run_mw=must_run, blocks=blocks)
+
+
+def thermal_price_shocks(
+    hourly: pd.DataFrame, data: DataConfig, supply: ThermalSupplyConfig
+) -> pd.Series:
+    """Return the part of each hour's price the thermal curve misses.
+
+    The shock is the observed price minus the fitted curve at the
+    hour's thermal net load, at the average level of the day effects,
+    so it includes how far the day's level differs from the average.
+    Following Hirth (2026, Section 4.4), it is kept as an exogenous
+    hourly price component.
+
+    Parameters
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs indexed by hour start.
+    data : DataConfig
+        Data period.
+    supply : ThermalSupplyConfig
+        Curve form and number of segments.
+
+    Returns
+    -------
+    pandas.Series
+        Price shock in each hour of the data period, AUD/MWh.
+    """
+    period = data_period(hourly, data)
+    fit, load = _fit_curve(period, supply)
+    level = float(fit.day_effects.mean())
+    curve = fit.curve(load.to_numpy()) + level
+    return (period["price_aud_per_mwh"] - curve).rename(
+        "price_shock_aud_per_mwh"
+    )
+
+
+def _fit_curve(
+    period: pd.DataFrame, supply: ThermalSupplyConfig
+) -> tuple[PriceCurveFit, pd.Series]:
+    """Fit the price curve of thermal net load over the period."""
+    load = thermal_net_load(period)
+    fit = fit_price_curve(
+        period["price_aud_per_mwh"],
+        load,
+        supply.curve_form,
+        supply.curve_segments,
+    )
+    return fit, load
 
 
 def _block_bounds(

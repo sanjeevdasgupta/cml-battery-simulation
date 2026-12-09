@@ -5,10 +5,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from batsim.calibration.market import CalibratedMarket, calibrate_market
+from batsim.calibration.market import (
+    CalibratedMarket,
+    build_input_days,
+    calibrate_market,
+)
 from batsim.config import SimConfig, load_config
 from batsim.data.prepare import ProcessedData, read_processed
-from batsim.inputs.days import InputDays, load_input_days
+from batsim.inputs.days import InputDays
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BASE_CONFIG_PATH = PROJECT_ROOT / "config" / "base.yaml"
@@ -53,6 +57,6 @@ def market(
 
 
 @pytest.fixture(scope="session")
-def days(base_config: SimConfig, hourly: pd.DataFrame) -> InputDays:
+def days(base_config: SimConfig, processed: ProcessedData) -> InputDays:
     """Historical days for resampling, for periods of up to 90 days."""
-    return load_input_days(hourly, base_config.data, n_days=90)
+    return build_input_days(base_config, processed)

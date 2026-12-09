@@ -41,11 +41,9 @@ market:
     - valid_from: "2026-07-01"
       price_cap_aud_per_mwh: 23200.0
 
-# Number of equal-sized price steps into which each thermal block's
-# rising marginal cost is divided when it is offered to the market.
 thermal_supply:
   # The thermal offer stack follows the price curve of thermal net
-  # load fitted to the calibration year (see
+  # load fitted to the data period (see
   # batsim.calibration.supply_curve), one block per segment above the
   # must-run output. Above the highest observed load the curve keeps
   # its last slope up to the thermal capacity.
@@ -88,6 +86,16 @@ data:
   # is downloaded once by hand (see README).
   registration_file: data/raw/NEM-Registration-and-Exemption-List.xlsx
 
+price_shocks:
+  # Scenario S1b. Each hour's shock is the observed price minus the
+  # fitted thermal price curve (at the average day level); it travels
+  # with the resampled day and shifts every thermal offer price, kept
+  # within the floor and cap. Hirth (2026, The overlooked price
+  # feedback, arXiv:2609.35111, Section 4.4) keeps this residual "as
+  # an exogenous hourly price component". Off in the base scenario.
+  enabled: false
+  scale: 1.0
+
 interconnector:
   # Trade with Victoria over one aggregated link, following Karaduman
   # (2021), who models "Victoria as a firm bidding in the South
@@ -95,10 +103,11 @@ interconnector:
   # its capacity (Economics of Grid-Scale Energy Storage in Wholesale
   # Electricity Markets, MIT CEEPR Working Paper 2021-005, Section
   # 4.2.2, https://ceepr.mit.edu/wp-content/uploads/2021/09/2021-005.pdf).
-  # Limits are the largest import and export observed in the
-  # calibration year. The price margins are the median price gap to
+  # The limits on flow into and out of South Australia are AEMO's
+  # hourly interconnector limits (Heywood and Murraylink), part of the
+  # resampled days. The price margins are the median price gap to
   # Victoria in hours when the flow is below unconstrained_share of
-  # the limit in its direction.
+  # that hour's limit in its direction; limit_scale scales the limits.
   unconstrained_share: 0.8
   limit_scale: 1.0
 

@@ -20,10 +20,9 @@ from batsim.calibration.cycling import (
     fit_cycling_cost,
     observed_cycles_per_day,
 )
-from batsim.calibration.market import calibrate_market
+from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import read_processed
-from batsim.inputs.days import load_input_days
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,9 +48,7 @@ def main() -> None:
         settings.observed_end,
     )
     market = calibrate_market(config, processed)
-    days = load_input_days(
-        processed.hourly, config.data, config.simulation.n_days
-    )
+    days = build_input_days(config, processed)
     cost, cycles = fit_cycling_cost(config, market, days, target)
     print(f"Observed cycles per day: {target:.3f}")
     print(f"Fitted cost of cycling:  {cost:.1f} AUD/MWh discharged")

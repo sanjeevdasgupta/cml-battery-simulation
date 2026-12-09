@@ -8,6 +8,7 @@ from batsim.market.offers import (
     ThermalBlock,
     combine,
     renewable_offers,
+    shifted,
     thermal_offers,
 )
 
@@ -76,3 +77,18 @@ def test_mismatched_or_negative_steps_rejected() -> None:
         PriceSteps(np.array([1.0, 2.0]), np.array([1.0]), np.array(["a"]))
     with pytest.raises(ValueError, match="non-negative"):
         PriceSteps(np.array([1.0]), np.array([-1.0]), np.array(["a"]))
+
+
+def test_shifted_moves_every_price_within_limits() -> None:
+    steps = PriceSteps(
+        np.array([-990.0, 50.0, 20000.0]),
+        np.array([1.0, 2.0, 3.0]),
+        np.array(["a", "b", "c"]),
+    )
+    up = shifted(steps, 500.0, -1000.0, 20300.0)
+    np.testing.assert_allclose(up.prices_aud_per_mwh, [-490.0, 550.0, 20300.0])
+    down = shifted(steps, -100.0, -1000.0, 20300.0)
+    np.testing.assert_allclose(
+        down.prices_aud_per_mwh, [-1000.0, -50.0, 19900.0]
+    )
+    np.testing.assert_allclose(down.quantities_mw, steps.quantities_mw)

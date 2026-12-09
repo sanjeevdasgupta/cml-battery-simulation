@@ -11,9 +11,14 @@ from batsim.calibration.renewables import (
     RenewableOffers,
     calibrate_renewable_offers,
 )
-from batsim.calibration.thermal import ThermalSupply, calibrate_thermal_supply
+from batsim.calibration.thermal import (
+    ThermalSupply,
+    calibrate_thermal_supply,
+    thermal_price_shocks,
+)
 from batsim.config import SimConfig
 from batsim.data.prepare import ProcessedData
+from batsim.inputs.days import InputDays, load_input_days
 from batsim.market.offers import InterconnectorLink
 
 
@@ -70,3 +75,24 @@ def calibrate_market(
             processed.units, config.battery_fleet
         ),
     )
+
+
+def build_input_days(config: SimConfig, processed: ProcessedData) -> InputDays:
+    """Collect the historical days, with each hour's price shock.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration.
+    processed : ProcessedData
+        Processed hourly inputs.
+
+    Returns
+    -------
+    InputDays
+    """
+    shocks = thermal_price_shocks(
+        processed.hourly, config.data, config.thermal_supply
+    )
+    hourly = processed.hourly.join(shocks)
+    return load_input_days(hourly, config.data, config.simulation.n_days)

@@ -45,6 +45,7 @@ from batsim.market.offers import (
     combine,
     interconnector_steps,
     renewable_offers,
+    shifted,
     thermal_offers,
 )
 from batsim.market.period import clear_hours
@@ -299,6 +300,8 @@ def build_offers_and_bids(
     -------
     offers : tuple of PriceSteps
         Thermal, wind, solar and import offers, one stack per hour.
+        With price shocks on, thermal offer prices are shifted by the
+        hour's shock.
     bids : tuple of PriceSteps
         The export bid, one per hour.
     """
@@ -309,10 +312,23 @@ def build_offers_and_bids(
     caps = config.market.price_cap_series(inputs.timestamps)
     offers = []
     bids = []
+    shocks = config.price_shocks
     for hour in range(inputs.n_hours):
+        hour_thermal = (
+            shifted(
+                thermal,
+                shocks.scale * float(inputs.price_shock_aud_per_mwh[hour]),
+                floor,
+                float(caps[hour]),
+            )
+            if shocks.enabled
+            else thermal
+        )
         imports, exports = interconnector_steps(
             market.interconnector,
             float(inputs.neighbour_price_aud_per_mwh[hour]),
+            float(inputs.import_limit_mw[hour]),
+            float(inputs.export_limit_mw[hour]),
             floor,
             float(caps[hour]),
         )
@@ -324,7 +340,7 @@ def build_offers_and_bids(
             floor,
             float(caps[hour]),
         )
-        offers.append(combine([thermal, renewables, imports]))
+        offers.append(combine([hour_thermal, renewables, imports]))
         bids.append(exports)
     return tuple(offers), tuple(bids)
 

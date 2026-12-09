@@ -23,12 +23,11 @@ from pathlib import Path
 import pandas as pd
 
 import batsim
-from batsim.calibration.market import calibrate_market
+from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import hourly_inputs_path, read_processed
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import run_monte_carlo
-from batsim.inputs.days import load_input_days
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,9 +56,7 @@ def main() -> None:
     config = load_config(args.config)
     processed = read_processed(config.data, ROOT)
     market = calibrate_market(config, processed)
-    days = load_input_days(
-        processed.hourly, config.data, config.simulation.n_days
-    )
+    days = build_input_days(config, processed)
     results = run_monte_carlo(config, market, days)
     summary = summarise(results)
 

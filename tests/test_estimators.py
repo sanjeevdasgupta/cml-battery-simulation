@@ -8,10 +8,11 @@ from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.naive import NaiveRegression
+from batsim.evaluation.montecarlo import true_effect
 from batsim.inputs.days import InputDays
 from batsim.market.offers import PriceSteps
 from batsim.observe import AnalystData, observe
-from batsim.outcomes import MEAN_PRICE, OUTCOMES, hourly_outcome
+from batsim.outcomes import MEAN_PRICE, OUTCOMES
 from batsim.seeds import SeedBundle
 from batsim.simulate import run_simulation
 
@@ -117,18 +118,7 @@ def test_bid_based_matches_true_short_run_effect(
     # simulation's own counterfactual exactly.
     factual = run_simulation(config, market, days, SeedBundle.from_seed(8))
     counterfactual = short_run_counterfactual(factual, config)
-    truth = float(
-        (
-            hourly_outcome(
-                outcome, factual.price_aud_per_mwh, factual.curtailment_mw
-            )
-            - hourly_outcome(
-                outcome,
-                counterfactual.price_aud_per_mwh,
-                counterfactual.curtailment_mw,
-            )
-        ).mean()
-    )
+    truth = true_effect(factual, counterfactual, outcome)
     result = BidBasedCounterfactual().estimate(
         observe(factual, config), outcome
     )

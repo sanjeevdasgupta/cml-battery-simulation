@@ -23,7 +23,7 @@ from batsim.estimators.base import EstimateResult
 from batsim.market.offers import SOLAR, WIND, without_owners
 from batsim.market.period import clear_hours
 from batsim.observe import AnalystData
-from batsim.outcomes import curtailment_mw, hourly_outcome
+from batsim.outcomes import curtailment_mw, hourly_outcome, outcome_hours
 from batsim.types import FloatArray
 
 
@@ -53,7 +53,8 @@ class BidBasedCounterfactual:
             outcome, data.price_aud_per_mwh, data.curtailment_mw
         )
         without = hourly_outcome(outcome, price, curtailment)
-        effect = float((observed - without).mean())
+        hours = outcome_hours(outcome, data.timestamps)
+        effect = float((observed - without)[hours].mean())
         return EstimateResult(
             estimator_id=self.estimator_id,
             outcome=outcome,
