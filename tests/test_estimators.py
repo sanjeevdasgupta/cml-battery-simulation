@@ -7,6 +7,7 @@ from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.bid_based import BidBasedCounterfactual
+from batsim.estimators.fitting import segment_columns, spline_knots
 from batsim.estimators.ml_counterfactual import (
     BoostingSettings,
     MLCounterfactual,
@@ -331,3 +332,19 @@ def test_commit_variant_separates_commitment_from_the_curve() -> None:
     assert commit.estimator_id == "supply_stack_commit"
     with pytest.raises(ValueError, match="shifter"):
         SupplyStack(FAST_STACK, 0.95, "other")
+
+
+def test_spline_knots_leave_data_in_every_segment() -> None:
+    # Two fifths of the hours sit exactly at a floor of 40 MW, as
+    # thermal output does at its must-run level.
+    rng = np.random.default_rng(7)
+    values = np.r_[np.full(400, 40.0), rng.uniform(40.0, 1000.0, 600)]
+    knots = spline_knots(values, 9)
+    edges = np.r_[-np.inf, knots, np.inf]
+    counts = np.histogram(values, bins=edges)[0]
+    assert np.all(counts >= 10)
+    assert np.all(np.diff(knots) > 0)
+    design = segment_columns(values, knots)
+    assert np.linalg.matrix_rank(np.column_stack([np.ones(1000), design])) == (
+        design.shape[1] + 1
+    )

@@ -59,6 +59,11 @@ from scipy import optimize, stats
 
 from batsim.estimators.base import EstimateResult
 from batsim.estimators.bootstrap import block_rows
+from batsim.estimators.fitting import (
+    bounded_least_squares,
+    segment_columns,
+    spline_knots,
+)
 from batsim.observe import AnalystData
 from batsim.outcomes import hourly_outcome, outcome_hours
 from batsim.types import FloatArray, IntArray
@@ -349,15 +354,12 @@ class _MonotoneSpline:
         if len(x) < 2 * (n_knots + 2):
             level = float(np.mean(y)) if len(y) else 0.0
             return cls(np.empty(0), np.array([level]), flat_only=True)
-        knots = np.unique(np.quantile(x, np.linspace(0, 1, n_knots + 2)[1:-1]))
-        design = np.column_stack([shifts, _segments(x, knots)])
+        knots = spline_knots(x, n_knots)
+        design = np.column_stack([shifts, segment_columns(x, knots)])
         lower = np.full(design.shape[1], -np.inf)
         lower[shifts.shape[1] :] = 0.0
         upper = np.full(design.shape[1], np.inf)
-        result = optimize.lsq_linear(
-            design, y, bounds=(lower, upper), method="bvls"
-        )
-        return cls(knots, result.x)
+        return cls(knots, bounded_least_squares(design, y, lower, upper))
 
     def curve(self, x: FloatArray) -> FloatArray:
         """Evaluate the piecewise-linear part only, without shifts."""
@@ -365,7 +367,7 @@ class _MonotoneSpline:
             return np.zeros(len(x))
         n_segments = len(self.knots) + 1
         values: FloatArray = (
-            _segments(x, self.knots) @ self.coefficients[-n_segments:]
+            segment_columns(x, self.knots) @ self.coefficients[-n_segments:]
         )
         return values
 
@@ -374,26 +376,10 @@ class _MonotoneSpline:
         if self.flat_only:
             return np.full(len(x), self.coefficients[0])
         values: FloatArray = (
-            np.column_stack([shifts, _segments(x, self.knots)])
+            np.column_stack([shifts, segment_columns(x, self.knots)])
             @ self.coefficients
         )
         return values
-
-
-def _segments(x: FloatArray, knots: FloatArray) -> FloatArray:
-    """How far ``x`` runs through each segment between knots.
-
-    The first and last segments extend without limit, so the function
-    continues linearly beyond the outermost knots.
-    """
-    columns = [np.minimum(x - knots[0], 0.0)]
-    columns += [
-        np.clip(x - start, 0.0, stop - start)
-        for start, stop in zip(knots[:-1], knots[1:], strict=True)
-    ]
-    columns.append(np.maximum(x - knots[-1], 0.0))
-    segments: FloatArray = np.column_stack(columns)
-    return segments
 
 
 def _clearing_price(

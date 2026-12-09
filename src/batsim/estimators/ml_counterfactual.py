@@ -57,10 +57,15 @@ from collections.abc import Callable
 
 import lightgbm as lgb
 import numpy as np
-from scipy import optimize, stats
+from scipy import stats
 
 from batsim.estimators.base import EstimateResult
 from batsim.estimators.bootstrap import block_rows
+from batsim.estimators.fitting import (
+    bounded_least_squares,
+    segment_columns,
+    spline_knots,
+)
 from batsim.observe import AnalystData
 from batsim.outcomes import (
     EVENING_PEAK_PRICE,
@@ -290,9 +295,7 @@ def _fit_spline(
     features: FloatArray, target: FloatArray, sign: int, n_knots: int
 ) -> Predictor:
     """Fit the monotone piecewise-linear additive model."""
-    knots = np.unique(
-        np.quantile(features[:, 0], np.linspace(0, 1, n_knots + 2)[1:-1])
-    )
+    knots = spline_knots(features[:, 0], n_knots)
     design = _spline_design(features, knots)
     n_load = len(knots) + 1
     lower = np.full(design.shape[1], -np.inf)
@@ -301,10 +304,7 @@ def _fit_spline(
         lower[-n_load:] = 0.0
     elif sign < 0:
         upper[-n_load:] = 0.0
-    fit = optimize.lsq_linear(
-        design, target, bounds=(lower, upper), method="bvls"
-    )
-    coefficients = fit.x
+    coefficients = bounded_least_squares(design, target, lower, upper)
 
     def predict(new: FloatArray) -> FloatArray:
         values: FloatArray = _spline_design(new, knots) @ coefficients
@@ -323,13 +323,12 @@ def _spline_design(features: FloatArray, knots: FloatArray) -> FloatArray:
     load = features[:, 0]
     hour = features[:, 1].astype(np.int64)
     dummies = (hour[:, None] == np.arange(1, HOURS_PER_DAY)).astype(float)
-    segments = [np.minimum(load - knots[0], 0.0)]
-    segments += [
-        np.clip(load - start, 0.0, stop - start)
-        for start, stop in zip(knots[:-1], knots[1:], strict=True)
-    ]
-    segments.append(np.maximum(load - knots[-1], 0.0))
     design: FloatArray = np.column_stack(
-        [np.ones(len(load)), dummies, features[:, 2:], *segments]
+        [
+            np.ones(len(load)),
+            dummies,
+            features[:, 2:],
+            segment_columns(load, knots),
+        ]
     )
     return design
