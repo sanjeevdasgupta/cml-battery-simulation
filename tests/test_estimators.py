@@ -66,6 +66,10 @@ def _toy_data(
         battery_energy_mwh=np.array([200.0]),
         battery_charge_mw=np.maximum(-net_discharge, 0.0)[:, np.newaxis],
         battery_discharge_mw=np.maximum(net_discharge, 0.0)[:, np.newaxis],
+        raise_price_aud_per_mw_h=zeros,
+        lower_price_aud_per_mw_h=zeros,
+        battery_raise_mw=zeros[:, np.newaxis],
+        battery_lower_mw=zeros[:, np.newaxis],
         offers=empty if offers is None else offers,
         bids=empty if bids is None else bids,
     )

@@ -46,14 +46,19 @@ class BatterySchedule:
         State of charge at the start of each hour and at the end of
         the last hour (one entry more than the number of hours), MWh.
     profit_aud : float
-        Arbitrage revenue minus degradation cost over the period, AUD.
-        Excludes the tie-breaking cost.
+        Energy and reserve revenue minus degradation cost over the
+        period, AUD. Excludes the tie-breaking cost.
+    raise_mw, lower_mw : numpy.ndarray of float
+        Capacity reserved to raise and to lower output in each hour,
+        MW; zero when reserves are not modelled.
     """
 
     charge_mw: FloatArray
     discharge_mw: FloatArray
     soc_mwh: FloatArray
     profit_aud: float
+    raise_mw: FloatArray
+    lower_mw: FloatArray
 
     @property
     def net_discharge_mw(self) -> FloatArray:
@@ -293,4 +298,6 @@ def _schedule_from_solution(
         discharge_mw=discharge,
         soc_mwh=values[columns.soc],
         profit_aud=profit,
+        raise_mw=np.zeros_like(charge),
+        lower_mw=np.zeros_like(charge),
     )

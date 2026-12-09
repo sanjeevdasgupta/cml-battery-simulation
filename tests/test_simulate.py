@@ -220,3 +220,29 @@ def test_thermal_offers_anticipate_the_battery_plan(
     np.testing.assert_array_equal(
         long.thermal.outage_share, factual.thermal.outage_share
     )
+
+
+def test_reserves_stay_within_limits_and_regulation_is_dispatched(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    with_reserves = dataclasses.replace(
+        config, reserves=dataclasses.replace(config.reserves, enabled=True)
+    )
+    result = run_simulation(
+        with_reserves, market, days, SeedBundle.from_seed(51)
+    )
+    plan = result.battery_plan
+    inputs = result.inputs
+    assert plan.raise_mw.sum() > 0
+    assert np.all(plan.raise_mw.sum(axis=1) <= inputs.raise_limit_mw + 1e-6)
+    assert np.all(plan.lower_mw.sum(axis=1) <= inputs.lower_limit_mw + 1e-6)
+    power = np.array([battery.power_mw for battery in plan.batteries])
+    assert np.all(plan.discharge_mw + plan.raise_mw <= power + 1e-6)
+    assert np.all(plan.charge_mw + plan.lower_mw <= power + 1e-6)
+    np.testing.assert_allclose(
+        plan.regulation_discharge_mw,
+        with_reserves.reserves.raise_deployment_share
+        * inputs.raise_regulation_share[:, None]
+        * plan.raise_mw,
+    )
+    _check_energy_balance(result)

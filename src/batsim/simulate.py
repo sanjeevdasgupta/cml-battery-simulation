@@ -40,7 +40,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from batsim.agents.battery import Battery
-from batsim.agents.equilibrium import equilibrium_schedules
+from batsim.agents.equilibrium import ReserveMarket, equilibrium_schedules
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.offer_response import forecast_residual_demand_mw
@@ -110,33 +110,67 @@ class BatteryOperation:
         battery.
     discharge_mw : numpy.ndarray of float
         Planned discharging, MW, same shape as ``charge_mw``.
+    raise_mw, lower_mw : numpy.ndarray of float
+        Capacity reserved to raise and to lower output, MW, same
+        shape.
+    regulation_discharge_mw, regulation_charge_mw : numpy.ndarray
+        Energy delivered and absorbed when regulation is called on,
+        MW, same shape; submitted to the energy market with the plan.
     """
 
     batteries: tuple[Battery, ...]
     charge_mw: FloatArray
     discharge_mw: FloatArray
+    raise_mw: FloatArray
+    lower_mw: FloatArray
+    regulation_discharge_mw: FloatArray
+    regulation_charge_mw: FloatArray
 
     @property
     def names(self) -> tuple[str, ...]:
         """Battery names, in column order."""
         return tuple(battery.name for battery in self.batteries)
 
+    @property
+    def fleet_net_output_mw(self) -> FloatArray:
+        """Fleet discharging minus charging, regulation included, MW."""
+        net: FloatArray = (
+            self.discharge_mw
+            + self.regulation_discharge_mw
+            - self.charge_mw
+            - self.regulation_charge_mw
+        ).sum(axis=1)
+        return net
+
     @classmethod
     def none(cls, n_hours: int) -> BatteryOperation:
         """Return an empty fleet, for runs without batteries."""
-        return cls((), np.zeros((n_hours, 0)), np.zeros((n_hours, 0)))
+        empty = np.zeros((n_hours, 0))
+        return cls((), empty, empty, empty, empty, empty, empty)
 
     @classmethod
     def from_schedules(
         cls,
         batteries: Sequence[Battery],
         schedules: Sequence[BatterySchedule],
+        reserves: ReserveMarket | None,
     ) -> BatteryOperation:
         """Collect individual schedules into one fleet plan."""
+        raise_mw = np.column_stack([s.raise_mw for s in schedules])
+        lower_mw = np.column_stack([s.lower_mw for s in schedules])
+        if reserves is None:
+            raise_share = lower_share = np.zeros((len(raise_mw), 1))
+        else:
+            raise_share = reserves.raise_delivery_share[:, None]
+            lower_share = reserves.lower_delivery_share[:, None]
         return cls(
             batteries=tuple(batteries),
             charge_mw=np.column_stack([s.charge_mw for s in schedules]),
             discharge_mw=np.column_stack([s.discharge_mw for s in schedules]),
+            raise_mw=raise_mw,
+            lower_mw=lower_mw,
+            regulation_discharge_mw=raise_share * raise_mw,
+            regulation_charge_mw=lower_share * lower_mw,
         )
 
 
@@ -286,10 +320,9 @@ def run_simulation(
         plan = _battery_plan(config, market, inputs, thermal, offers, bids)
         if not response.enabled:
             break
-        planned_net = plan.discharge_mw.sum(axis=1) - plan.charge_mw.sum(
-            axis=1
+        anticipated = market.offer_response.shift_mw(
+            residual - plan.fleet_net_output_mw
         )
-        anticipated = market.offer_response.shift_mw(residual - planned_net)
         if np.array_equal(anticipated, shift):
             break
         shift = anticipated
@@ -318,6 +351,7 @@ def _battery_plan(
     bids: Sequence[PriceSteps],
 ) -> BatteryOperation:
     """Plan the fleet on forecasts, or on actuals with perfect foresight."""
+    reserves = reserve_market(config, inputs)
     if config.forecast_errors.scale > 0:
         foreseen = as_forecast(inputs, config.forecast_errors.scale)
         planning_offers, planning_bids = build_offers_and_bids(
@@ -328,7 +362,42 @@ def _battery_plan(
         )
     else:
         schedules = plan_batteries(config, market, inputs, offers, bids)
-    return BatteryOperation.from_schedules(market.batteries, schedules)
+    return BatteryOperation.from_schedules(
+        market.batteries, schedules, reserves
+    )
+
+
+def reserve_market(
+    config: SimConfig, inputs: ExogenousInputs
+) -> ReserveMarket | None:
+    """Return the reserve market of the period, or None without reserves.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration; ``reserves`` sets whether batteries
+        sell reserves and how regulation delivers energy.
+    inputs : ExogenousInputs
+        Hourly reserve prices, limits and regulation shares.
+
+    Returns
+    -------
+    ReserveMarket or None
+    """
+    settings = config.reserves
+    if not settings.enabled:
+        return None
+    return ReserveMarket(
+        raise_price_aud_per_mw_h=np.asarray(inputs.raise_price_aud_per_mw_h),
+        lower_price_aud_per_mw_h=np.asarray(inputs.lower_price_aud_per_mw_h),
+        raise_limit_mw=np.asarray(inputs.raise_limit_mw),
+        lower_limit_mw=np.asarray(inputs.lower_limit_mw),
+        raise_delivery_share=settings.raise_deployment_share
+        * np.asarray(inputs.raise_regulation_share),
+        lower_delivery_share=settings.lower_deployment_share
+        * np.asarray(inputs.lower_regulation_share),
+        backing_hours=settings.backing_hours,
+    )
 
 
 def plan_batteries(
@@ -371,6 +440,7 @@ def plan_batteries(
             floor,
             caps,
             settings,
+            reserve_market(config, inputs),
         )
         return list(plan.schedules)
     without_batteries = clear_period(
@@ -505,8 +575,10 @@ def clear_period(
     for hour, (stack, bid_stack) in enumerate(zip(offers, bids, strict=True)):
         battery_offers, battery_bids = battery_steps(
             names,
-            battery_plan.charge_mw[hour],
-            battery_plan.discharge_mw[hour],
+            battery_plan.charge_mw[hour]
+            + battery_plan.regulation_charge_mw[hour],
+            battery_plan.discharge_mw[hour]
+            + battery_plan.regulation_discharge_mw[hour],
             floor,
             float(caps[hour]),
         )

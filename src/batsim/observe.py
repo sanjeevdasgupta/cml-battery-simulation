@@ -63,7 +63,12 @@ class AnalystData:
         Installed power and energy capacity of each battery.
     battery_charge_mw, battery_discharge_mw : numpy.ndarray of float
         Charging and discharging of each battery, MW, one column per
-        battery.
+        battery, including energy delivered by regulation.
+    raise_price_aud_per_mw_h, lower_price_aud_per_mw_h : numpy.ndarray
+        Prices of reserve capacity to raise and to lower, AUD/MW/h.
+    battery_raise_mw, battery_lower_mw : numpy.ndarray of float
+        Capacity each battery reserved to raise and to lower, MW, one
+        column per battery; zero when reserves are not modelled.
     offers : tuple of PriceSteps
         All offers to sell submitted in each hour, batteries included.
     bids : tuple of PriceSteps
@@ -90,6 +95,10 @@ class AnalystData:
     battery_energy_mwh: FloatArray
     battery_charge_mw: FloatArray
     battery_discharge_mw: FloatArray
+    raise_price_aud_per_mw_h: FloatArray
+    lower_price_aud_per_mw_h: FloatArray
+    battery_raise_mw: FloatArray
+    battery_lower_mw: FloatArray
     offers: tuple[PriceSteps, ...]
     bids: tuple[PriceSteps, ...]
 
@@ -160,6 +169,10 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
         ),
         battery_charge_mw=_frozen(result.battery_charge_mw),
         battery_discharge_mw=_frozen(result.battery_discharge_mw),
+        raise_price_aud_per_mw_h=_frozen(inputs.raise_price_aud_per_mw_h),
+        lower_price_aud_per_mw_h=_frozen(inputs.lower_price_aud_per_mw_h),
+        battery_raise_mw=_frozen(result.battery_plan.raise_mw),
+        battery_lower_mw=_frozen(result.battery_plan.lower_mw),
         offers=tuple(_frozen_steps(stack) for stack in result.offers),
         bids=tuple(_frozen_steps(stack) for stack in result.bids),
     )

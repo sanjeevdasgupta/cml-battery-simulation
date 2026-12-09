@@ -72,6 +72,10 @@ def test_only_observable_fields_exposed() -> None:
         "battery_discharge_mw",
         "offers",
         "bids",
+        "raise_price_aud_per_mw_h",
+        "lower_price_aud_per_mw_h",
+        "battery_raise_mw",
+        "battery_lower_mw",
     }
 
 

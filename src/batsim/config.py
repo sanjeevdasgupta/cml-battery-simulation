@@ -250,6 +250,33 @@ class ForecastErrorConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class ReserveConfig:
+    """Batteries selling reserve capacity (scenario S3).
+
+    Attributes
+    ----------
+    enabled : bool
+        Whether batteries can reserve capacity to raise and lower
+        output, paid at the observed FCAS prices.
+    backing_hours : float
+        Hours the battery must be able to sustain the reserved
+        capacity from its state of charge, h.
+    raise_deployment_share, lower_deployment_share : float
+        Energy delivered (raise) or absorbed (lower) per MW of
+        regulation enabled, MWh per MW over one hour.
+    degradation_cost_aud_per_mwh : float
+        Cost of cycling per MWh discharged that replaces the base
+        value when reserves are on, fitted with reserves modelled.
+    """
+
+    enabled: bool
+    backing_hours: float
+    raise_deployment_share: float
+    lower_deployment_share: float
+    degradation_cost_aud_per_mwh: float
+
+
+@dataclasses.dataclass(frozen=True)
 class InterconnectorConfig:
     """How the link to the neighbouring region is calibrated to data.
 
@@ -485,6 +512,8 @@ class SimConfig:
         Thermal offers responding to forecast residual demand.
     forecast_errors : ForecastErrorConfig
         Forecasts the batteries plan on.
+    reserves : ReserveConfig
+        Batteries selling reserve capacity.
     interconnector : InterconnectorConfig
         Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
@@ -509,6 +538,7 @@ class SimConfig:
     outages: OutageConfig
     offer_response: OfferResponseConfig
     forecast_errors: ForecastErrorConfig
+    reserves: ReserveConfig
     interconnector: InterconnectorConfig
     renewables: RenewableConfig
     battery_fleet: BatteryFleetConfig
@@ -562,6 +592,19 @@ class SimConfig:
         _require(
             self.offer_response.max_iterations >= 1,
             "offer_response.max_iterations must be at least 1",
+        )
+        reserves = self.reserves
+        _require(
+            reserves.backing_hours >= 0
+            and reserves.raise_deployment_share >= 0
+            and reserves.lower_deployment_share >= 0
+            and reserves.degradation_cost_aud_per_mwh >= 0,
+            "reserve settings must be non-negative",
+        )
+        _require(
+            not reserves.enabled
+            or self.battery_optimiser.planning == COMPETITIVE_EQUILIBRIUM,
+            "reserves require competitive_equilibrium planning",
         )
         _require(
             self.forecast_errors.scale >= 0,

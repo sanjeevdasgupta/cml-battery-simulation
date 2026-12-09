@@ -2,18 +2,21 @@
 
 Usage::
 
-    uv run python scripts/calibrate_battery_cycling.py [CONFIG]
+    uv run python scripts/calibrate_battery_cycling.py [CONFIG] [--reserves]
 
 Measures the real fleet's equivalent full cycles per day over the
 configured period, finds the cost of cycling at which the simulated
 fleet cycles as often, and prints both. The fitted value is then set
 as ``battery_fleet.degradation_cost_aud_per_mwh`` in the
-configuration.
+configuration. With ``--reserves``, batteries also sell reserves
+(scenario S3) and the value is set as
+``reserves.degradation_cost_aud_per_mwh``.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from pathlib import Path
 
 from batsim.calibration.cycling import (
@@ -37,8 +40,18 @@ def main() -> None:
         type=Path,
         help="configuration file (default: config/base.yaml)",
     )
+    parser.add_argument(
+        "--reserves",
+        action="store_true",
+        help="fit with batteries also selling reserves (scenario S3)",
+    )
     args = parser.parse_args()
     config = load_config(args.config)
+    if args.reserves:
+        config = dataclasses.replace(
+            config,
+            reserves=dataclasses.replace(config.reserves, enabled=True),
+        )
     processed = read_processed(config.data, ROOT)
     settings = config.cycling_calibration
     target = observed_cycles_per_day(
@@ -53,6 +66,8 @@ def main() -> None:
     print(f"Observed cycles per day: {target:.3f}")
     print(f"Fitted cost of cycling:  {cost:.1f} AUD/MWh discharged")
     print(f"Simulated cycles per day at that cost: {cycles:.3f}")
+    section = "reserves" if config.reserves.enabled else "battery_fleet"
+    print(f"Set it as {section}.degradation_cost_aud_per_mwh")
 
 
 if __name__ == "__main__":

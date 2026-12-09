@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from batsim.data.download import FCAS_SERVICES
 from batsim.data.prepare import (
     BATTERY,
     SOLAR,
@@ -15,6 +16,7 @@ from batsim.data.prepare import (
     hour_start,
     hourly_forecasts,
     hourly_region_series,
+    hourly_reserve_prices,
     interval_link_limits,
     interval_unit_totals,
     thermal_offered_capacity,
@@ -111,7 +113,7 @@ def test_battery_charge_and_discharge_signs(
             "AVAILABILITY": [0.0, 0.0, 0.0, 100.0],
         }
     )
-    totals = interval_unit_totals(dispatch, units).loc[end]
+    totals = interval_unit_totals(_no_reserves(dispatch), units).loc[end]
     # Bidirectional unit at -50 MW and load unit at 20 MW are charging.
     assert totals["battery_charge_mw"] == pytest.approx(70.0)
     assert totals["battery_discharge_mw"] == pytest.approx(30.0)
@@ -133,8 +135,48 @@ def test_intervention_runs_are_ignored(
             "AVAILABILITY": [100.0, 100.0],
         }
     )
-    totals = interval_unit_totals(dispatch, units).loc[end]
+    totals = interval_unit_totals(_no_reserves(dispatch), units).loc[end]
     assert totals["wind_dispatch_mw"] == pytest.approx(80.0)
+
+
+def test_battery_reserves_take_the_largest_service(
+    registration: pd.DataFrame, unit_details: pd.DataFrame
+) -> None:
+    units = classify_units(registration, unit_details, "SA1")
+    end = pd.Timestamp("2025-01-01 00:05")
+    dispatch = _no_reserves(
+        pd.DataFrame(
+            {
+                "SETTLEMENTDATE": [end, end],
+                "DUID": ["HPR1", "WF1"],
+                "INTERVENTION": [0, 0],
+                "TOTALCLEARED": [0.0, 80.0],
+                "AVAILABILITY": [0.0, 100.0],
+            }
+        )
+    ).assign(
+        RAISEREG=[10.0, 0.0], RAISE6SEC=[40.0, 5.0], LOWER60SEC=[25.0, 0.0]
+    )
+    totals = interval_unit_totals(dispatch, units).loc[end]
+    assert totals["battery_raise_mw"] == pytest.approx(40.0)
+    assert totals["battery_raise_regulation_mw"] == pytest.approx(10.0)
+    assert totals["battery_lower_mw"] == pytest.approx(25.0)
+    assert totals["battery_lower_regulation_mw"] == pytest.approx(0.0)
+
+
+def test_reserve_prices_sum_the_services_of_each_direction() -> None:
+    ends = pd.date_range("2025-01-01 00:05", periods=12, freq="5min")
+    prices = pd.DataFrame(
+        {"SETTLEMENTDATE": ends, "REGIONID": "SA1", "INTERVENTION": 0}
+        | {f"{service}RRP": 1.0 for service in FCAS_SERVICES}
+    ).assign(RAISEREGRRP=np.arange(12.0))
+    hourly = hourly_reserve_prices(prices).loc[pd.Timestamp("2025-01-01")]
+    assert hourly["raise_price_aud_per_mw_h"] == pytest.approx(4.0 + 5.5)
+    assert hourly["lower_price_aud_per_mw_h"] == pytest.approx(5.0)
+
+
+def _no_reserves(dispatch: pd.DataFrame) -> pd.DataFrame:
+    return dispatch.assign(**{service: 0.0 for service in FCAS_SERVICES})
 
 
 def test_region_series_averaged_to_hours() -> None:

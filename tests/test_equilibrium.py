@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from batsim.agents.battery import Battery
-from batsim.agents.equilibrium import equilibrium_schedules
+from batsim.agents.equilibrium import ReserveMarket, equilibrium_schedules
 from batsim.config import BatteryOptimiserConfig, SimConfig
 from batsim.market.offers import PriceSteps, battery_steps, combine
 from batsim.market.period import clear_hours
@@ -106,3 +106,40 @@ def test_state_of_charge_stays_within_limits(
     assert np.all(schedule.soc_mwh >= -1e-6)
     assert np.all(schedule.soc_mwh <= FLEET.energy_mwh + 1e-6)
     assert schedule.soc_mwh[-1] >= schedule.soc_mwh[0] - 1e-6
+
+
+def test_reserves_take_power_and_energy_headroom(
+    settings: BatteryOptimiserConfig,
+) -> None:
+    reserves = ReserveMarket(
+        raise_price_aud_per_mw_h=np.array([0.0, 1000.0]),
+        lower_price_aud_per_mw_h=np.array([0.0, 0.0]),
+        raise_limit_mw=np.array([0.0, 1000.0]),
+        lower_limit_mw=np.array([0.0, 0.0]),
+        raise_delivery_share=np.array([0.2, 0.2]),
+        lower_delivery_share=np.array([0.0, 0.0]),
+        backing_hours=0.5,
+    )
+    plan = equilibrium_schedules(
+        [FLEET],
+        np.array([1000.0, 1600.0]),
+        0.0,
+        [_stack(1400.0), _stack(300.0)],
+        [PriceSteps.empty(), PriceSteps.empty()],
+        FLOOR,
+        np.full(2, CAP),
+        settings,
+        reserves,
+    )
+    schedule = plan.schedules[0]
+    np.testing.assert_allclose(schedule.raise_mw, [0.0, 1000.0], atol=1e-6)
+    assert schedule.discharge_mw[1] <= FLEET.power_mw - 1000.0 + 1e-6
+    assert schedule.soc_mwh[2] >= 0.5 * 1000.0 - 1e-6
+    # Regulation draws its delivered energy from the state of charge.
+    efficiency = FLEET.one_way_efficiency
+    change = (
+        efficiency * schedule.charge_mw
+        - schedule.discharge_mw / efficiency
+        - 0.2 * schedule.raise_mw / efficiency
+    )
+    np.testing.assert_allclose(np.diff(schedule.soc_mwh), change, atol=1e-6)

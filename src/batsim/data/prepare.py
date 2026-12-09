@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from batsim.config import DataConfig
-from batsim.data.download import month_starts
+from batsim.data.download import FCAS_SERVICES, month_starts
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,22 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         ~unit_intervals.index.duplicated(keep="first")
     ]
     by_hour = unit_intervals.groupby(hour_start(unit_intervals.index)).mean()
-    hourly = regional.join(by_hour, how="outer").join(forecasts, how="left")
+    reserve_prices = hourly_reserve_prices(
+        pd.concat(
+            [
+                pd.read_parquet(
+                    extracts / f"fcas_prices_{month:%Y-%m}.parquet"
+                )
+                for month in month_starts(start.date(), end.date())
+            ],
+            ignore_index=True,
+        )
+    )
+    hourly = (
+        regional.join(by_hour, how="outer")
+        .join(forecasts, how="left")
+        .join(reserve_prices, how="left")
+    )
     hourly = hourly.loc[(hourly.index >= start) & (hourly.index < end)]
     hourly.index.name = "hour_start"
 
@@ -706,6 +721,47 @@ def read_units(data: DataConfig, project_root: Path) -> pd.DataFrame:
     )
 
 
+def hourly_reserve_prices(prices: pd.DataFrame) -> pd.DataFrame:
+    """Return the hourly prices of reserving capacity to raise and lower.
+
+    The same megawatt of a battery's headroom can be enabled for
+    regulation and every contingency service at once, so the price of
+    raise (lower) capacity is the sum of the prices of the five raise
+    (lower) services.
+
+    Parameters
+    ----------
+    prices : pandas.DataFrame
+        One region's FCAS prices (``<SERVICE>RRP``, AUD/MW/h) per
+        dispatch interval.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by hour start, with ``raise_price_aud_per_mw_h`` and
+        ``lower_price_aud_per_mw_h``.
+    """
+    frame = _regular_run(prices).drop_duplicates("SETTLEMENTDATE")
+    values = frame[[f"{s}RRP" for s in FCAS_SERVICES]].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    summed = pd.DataFrame(
+        {
+            f"{direction}_price_aud_per_mw_h": values[
+                [f"{s}RRP" for s in FCAS_SERVICES if s.startswith(prefix)]
+            ].sum(axis=1, min_count=1)
+            for direction, prefix in (("raise", "RAISE"), ("lower", "LOWER"))
+        }
+    ).assign(SETTLEMENTDATE=frame["SETTLEMENTDATE"])
+    return _hourly_mean(
+        summed,
+        {
+            "raise_price_aud_per_mw_h": "raise_price_aud_per_mw_h",
+            "lower_price_aud_per_mw_h": "lower_price_aud_per_mw_h",
+        },
+    )
+
+
 def interval_unit_totals(
     unit_dispatch: pd.DataFrame, units: pd.DataFrame
 ) -> pd.DataFrame:
@@ -729,8 +785,12 @@ def interval_unit_totals(
         Indexed by interval end (``SETTLEMENTDATE``), with
         ``wind_available_mw``, ``wind_dispatch_mw``,
         ``solar_available_mw``, ``solar_dispatch_mw``,
-        ``thermal_dispatch_mw``, ``battery_charge_mw`` and
-        ``battery_discharge_mw``.
+        ``thermal_dispatch_mw``, ``battery_charge_mw``,
+        ``battery_discharge_mw``, and the batteries' capacity enabled
+        to raise and to lower (the largest over the services in each
+        direction) and for regulation in each direction,
+        ``battery_raise_mw``, ``battery_raise_regulation_mw``,
+        ``battery_lower_mw`` and ``battery_lower_regulation_mw``.
     """
     dispatch = _regular_run(unit_dispatch).merge(
         units[["DUID", "category", "DISPATCHTYPE"]], on="DUID", how="left"
@@ -749,6 +809,9 @@ def interval_unit_totals(
         "thermal_dispatch_mw": _where(dispatch, THERMAL, "TOTALCLEARED"),
         "battery_charge_mw": charge.where(battery, 0.0),
         "battery_discharge_mw": discharge.where(battery, 0.0),
+    } | {
+        service: _where(dispatch, BATTERY, service)
+        for service in FCAS_SERVICES
     }
     totals = (
         pd.DataFrame(columns)
@@ -756,7 +819,11 @@ def interval_unit_totals(
         .groupby("SETTLEMENTDATE")
         .sum()
     )
-    return totals
+    for direction, prefix in (("raise", "RAISE"), ("lower", "LOWER")):
+        services = [s for s in FCAS_SERVICES if s.startswith(prefix)]
+        totals[f"battery_{direction}_mw"] = totals[services].max(axis=1)
+        totals[f"battery_{direction}_regulation_mw"] = totals[f"{prefix}REG"]
+    return totals.drop(columns=list(FCAS_SERVICES))
 
 
 def coverage_report(

@@ -37,6 +37,12 @@ SERIES = (
     "forecast_demand_mw",
     "forecast_wind_available_mw",
     "forecast_solar_available_mw",
+    "raise_price_aud_per_mw_h",
+    "lower_price_aud_per_mw_h",
+    "raise_limit_mw",
+    "lower_limit_mw",
+    "raise_regulation_share",
+    "lower_regulation_share",
 )
 
 
@@ -67,6 +73,15 @@ class ExogenousInputs:
     forecast_solar_available_mw : numpy.ndarray of float
         AEMO's forecasts of demand and of wind and solar availability,
         made just before each day starts, MW.
+    raise_price_aud_per_mw_h, lower_price_aud_per_mw_h : numpy.ndarray of float
+        Price of capacity reserved to raise or to lower output, summed
+        over the FCAS services in each direction, AUD/MW/h.
+    raise_limit_mw, lower_limit_mw : numpy.ndarray of float
+        Most capacity the batteries can sell to raise or to lower: the
+        capacity the real fleet had enabled that hour, MW.
+    raise_regulation_share, lower_regulation_share : numpy.ndarray of float
+        Share of that enabled capacity that was regulation, which is
+        called on to deliver energy (0 to 1).
     source_days : numpy.ndarray of datetime64[D]
         Historical day each simulated day was drawn from.
     """
@@ -82,6 +97,12 @@ class ExogenousInputs:
     forecast_demand_mw: FloatArray
     forecast_wind_available_mw: FloatArray
     forecast_solar_available_mw: FloatArray
+    raise_price_aud_per_mw_h: FloatArray
+    lower_price_aud_per_mw_h: FloatArray
+    raise_limit_mw: FloatArray
+    lower_limit_mw: FloatArray
+    raise_regulation_share: FloatArray
+    lower_regulation_share: FloatArray
     source_days: npt.NDArray[np.datetime64]
 
     def __post_init__(self) -> None:
@@ -98,6 +119,12 @@ class ExogenousInputs:
             self.forecast_demand_mw,
             self.forecast_wind_available_mw,
             self.forecast_solar_available_mw,
+            self.raise_price_aud_per_mw_h,
+            self.lower_price_aud_per_mw_h,
+            self.raise_limit_mw,
+            self.lower_limit_mw,
+            self.raise_regulation_share,
+            self.lower_regulation_share,
         )
         if any(len(values) != n_hours for values in series):
             raise ValueError("all input series must have the same length")
@@ -223,6 +250,12 @@ def draw_inputs(
         forecast_demand_mw=values[:, 7].copy(),
         forecast_wind_available_mw=values[:, 8].copy(),
         forecast_solar_available_mw=values[:, 9].copy(),
+        raise_price_aud_per_mw_h=values[:, 10].copy(),
+        lower_price_aud_per_mw_h=values[:, 11].copy(),
+        raise_limit_mw=values[:, 12].copy(),
+        lower_limit_mw=values[:, 13].copy(),
+        raise_regulation_share=values[:, 14].copy(),
+        lower_regulation_share=values[:, 15].copy(),
         source_days=pool.days[chosen],
     )
 

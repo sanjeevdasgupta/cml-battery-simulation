@@ -142,6 +142,32 @@ forecast_errors:
   # forecasts update, so what they know lies between the two.
   scale: 0.0
 
+reserves:
+  # Scenario S3: batteries also sell capacity reserved to raise and to
+  # lower output (FCAS). The NEM buys FCAS mostly across all regions,
+  # so batteries take the observed SA prices as given; each hour's
+  # quantity is capped at the capacity the real SA fleet had enabled.
+  # The price of raise (lower) capacity is the sum of the five raise
+  # (lower) service prices, since the same headroom can be enabled for
+  # all of them. Reserves and energy are planned together, as in NEM
+  # dispatch (AEMO, Guide to Ancillary Services in the NEM, 2023).
+  # Off in the base scenario.
+  enabled: false
+  # Hours of full output the state of charge must cover for the
+  # reserved capacity.
+  backing_hours: 0.5
+  # Energy delivered per MW of regulation enabled, from a regression
+  # of SA batteries' metered minus targeted output on their enablement
+  # (August 2024 to July 2026): +0.20 MW per MW to raise, 0.06 MW per
+  # MW to lower. Contingency reserves deliver no measurable energy.
+  raise_deployment_share: 0.20
+  lower_deployment_share: 0.06
+  # Cost of cycling with reserves modelled, fitted with
+  # scripts/calibrate_battery_cycling.py --reserves (9 December 2026),
+  # since the base value already absorbs reserve behaviour. At this
+  # cost the simulated fleet cycles 0.59 times a day (observed 0.61).
+  degradation_cost_aud_per_mwh: 93.8
+
 interconnector:
   # Trade with Victoria over one aggregated link, following Karaduman
   # (2021), who models "Victoria as a firm bidding in the South

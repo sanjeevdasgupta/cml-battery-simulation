@@ -47,6 +47,26 @@ PRICE_COLUMNS = [
     "LOWER5MINRRP",
     "LOWERREGRRP",
 ]
+FCAS_SERVICES = (
+    "RAISEREG",
+    "RAISE1SEC",
+    "RAISE6SEC",
+    "RAISE60SEC",
+    "RAISE5MIN",
+    "LOWERREG",
+    "LOWER1SEC",
+    "LOWER6SEC",
+    "LOWER60SEC",
+    "LOWER5MIN",
+)
+"""AEMO's ten frequency control ancillary services (FCAS), as named in
+the dispatch tables."""
+FCAS_PRICE_COLUMNS = [
+    "SETTLEMENTDATE",
+    "REGIONID",
+    "INTERVENTION",
+    *(f"{service}RRP" for service in FCAS_SERVICES),
+]
 REGION_COLUMNS = [
     "SETTLEMENTDATE",
     "REGIONID",
@@ -225,6 +245,13 @@ def download_data(data: DataConfig, project_root: Path) -> None:
                 region_links,
             ),
         )
+    for month in month_starts(start, end):
+        _save_once(
+            extracts / f"fcas_prices_{month:%Y-%m}.parquet",
+            functools.partial(
+                _fcas_price_extract, compile_all_columns, month, data.region
+            ),
+        )
     for label in data.offer_sample_months:
         month = datetime.date.fromisoformat(f"{label}-01")
         for table in ("BIDDAYOFFER_D", "BIDPEROFFER_D"):
@@ -309,6 +336,23 @@ def _interconnector_extract(
     selected = flows.loc[
         flows["INTERCONNECTORID"].isin(links), INTERCONNECTOR_COLUMNS
     ]
+    return selected.reset_index(drop=True)
+
+
+def _fcas_price_extract(
+    compile_all_columns: Callable[
+        [str, datetime.date, datetime.date], pd.DataFrame
+    ],
+    month: datetime.date,
+    region: str,
+) -> pd.DataFrame:
+    """One month of the region's prices of all ten FCAS services.
+
+    The one-second services, introduced in October 2023, are not among
+    NEMOSIS's default columns, so the table is read with every column.
+    """
+    prices = compile_all_columns("DISPATCHPRICE", month, next_month(month))
+    selected = prices.loc[prices["REGIONID"] == region, FCAS_PRICE_COLUMNS]
     return selected.reset_index(drop=True)
 
 

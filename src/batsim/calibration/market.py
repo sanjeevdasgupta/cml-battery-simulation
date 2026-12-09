@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import pandas as pd
+
 from batsim.agents.battery import Battery
 from batsim.calibration.batteries import calibrate_battery_fleet
 from batsim.calibration.interconnector import calibrate_interconnector
@@ -60,6 +62,9 @@ def calibrate_market(
 ) -> CalibratedMarket:
     """Calibrate the market components to the processed hourly data.
 
+    With reserves on, the batteries take the cost of cycling fitted
+    with reserves modelled.
+
     Parameters
     ----------
     config : SimConfig
@@ -72,6 +77,17 @@ def calibrate_market(
     CalibratedMarket
     """
     hourly = processed.hourly
+    batteries = calibrate_battery_fleet(processed.units, config.battery_fleet)
+    if config.reserves.enabled:
+        batteries = tuple(
+            dataclasses.replace(
+                battery,
+                degradation_cost_aud_per_mwh=(
+                    config.reserves.degradation_cost_aud_per_mwh
+                ),
+            )
+            for battery in batteries
+        )
     return CalibratedMarket(
         thermal=calibrate_thermal_supply(
             hourly, config.data, config.thermal_supply
@@ -83,9 +99,7 @@ def calibrate_market(
         renewables=calibrate_renewable_offers(
             processed.renewable_offers, config.renewables.offer_steps
         ),
-        batteries=calibrate_battery_fleet(
-            processed.units, config.battery_fleet
-        ),
+        batteries=batteries,
         offer_response=calibrate_offer_response(
             hourly, processed.thermal_offers, config.offer_response
         ),
@@ -94,6 +108,10 @@ def calibrate_market(
 
 def build_input_days(config: SimConfig, processed: ProcessedData) -> InputDays:
     """Collect the historical days, with each hour's price shock.
+
+    Each hour's reserve limits are the capacity the real battery fleet
+    had enabled to raise and to lower, with the regulation share of
+    each.
 
     Parameters
     ----------
@@ -109,5 +127,22 @@ def build_input_days(config: SimConfig, processed: ProcessedData) -> InputDays:
     shocks = thermal_price_shocks(
         processed.hourly, config.data, config.thermal_supply
     )
-    hourly = processed.hourly.join(shocks)
+    hourly = processed.hourly.join(shocks).assign(
+        raise_limit_mw=processed.hourly["battery_raise_mw"],
+        lower_limit_mw=processed.hourly["battery_lower_mw"],
+        raise_regulation_share=_share(
+            processed.hourly["battery_raise_regulation_mw"],
+            processed.hourly["battery_raise_mw"],
+        ),
+        lower_regulation_share=_share(
+            processed.hourly["battery_lower_regulation_mw"],
+            processed.hourly["battery_lower_mw"],
+        ),
+    )
     return load_input_days(hourly, config.data, config.simulation.n_days)
+
+
+def _share(part: pd.Series, total: pd.Series) -> pd.Series:
+    """Return ``part / total``, zero where the total is zero."""
+    share: pd.Series = (part / total.where(total > 0)).fillna(0.0).clip(0, 1)
+    return share

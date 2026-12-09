@@ -81,7 +81,13 @@ def simulated_cycles_per_day(
         seeds = SeedBundle.from_seed(replication_seed(settings.seed, period))
         result = run_simulation(config, market, days, seeds)
         n_days = result.inputs.n_hours / HOURS_PER_DAY
-        cycles.append(result.battery_discharge_mw.sum() / energy / n_days)
+        # Energy delivered by regulation is not in AEMO's dispatch
+        # targets, which the observed cycling is measured from.
+        discharged = (
+            result.battery_discharge_mw.sum()
+            - result.battery_plan.regulation_discharge_mw.sum()
+        )
+        cycles.append(discharged / energy / n_days)
     return float(np.mean(cycles))
 
 
