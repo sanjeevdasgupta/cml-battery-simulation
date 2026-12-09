@@ -50,6 +50,10 @@ HOURLY_FILE = "hourly_inputs.csv"
 UNITS_FILE = "units.csv"
 COVERAGE_FILE = "coverage.csv"
 RENEWABLE_OFFERS_FILE = "renewable_offers.csv"
+THERMAL_OFFERS_FILE = "thermal_offers.csv"
+THERMAL_OFFER_PRICES = (0.0, 100.0, 300.0, 1000.0, 5000.0)
+"""Offer prices (AUD/MWh) at or below which the thermal capacity
+offered is recorded for every hour of the offer sample months."""
 N_BANDS = 10
 
 
@@ -104,6 +108,17 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         )
         spans.append(dispatch_span(dispatch))
     unit_intervals = pd.concat(totals)
+    forecasts = hourly_forecasts(
+        pd.concat(
+            [
+                pd.read_parquet(
+                    extracts / f"predispatch_regionsum_{month:%Y-%m}.parquet"
+                )
+                for month in month_starts(start.date(), end.date())
+            ],
+            ignore_index=True,
+        )
+    )
     span = (
         pd.concat(spans)
         .groupby("DUID")
@@ -118,7 +133,7 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         ~unit_intervals.index.duplicated(keep="first")
     ]
     by_hour = unit_intervals.groupby(hour_start(unit_intervals.index)).mean()
-    hourly = regional.join(by_hour, how="outer")
+    hourly = regional.join(by_hour, how="outer").join(forecasts, how="left")
     hourly = hourly.loc[(hourly.index >= start) & (hourly.index < end)]
     hourly.index.name = "hour_start"
 
@@ -142,6 +157,17 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         ignore_index=True,
     )
     offers.to_csv(processed / RENEWABLE_OFFERS_FILE, index=False)
+    thermal = pd.concat(
+        [
+            thermal_offered_capacity(
+                pd.read_parquet(extracts / f"biddayoffer_d_{label}.parquet"),
+                pd.read_parquet(extracts / f"bidperoffer_d_{label}.parquet"),
+                units,
+            )
+            for label in data.offer_sample_months
+        ]
+    )
+    thermal.round(1).to_csv(processed / THERMAL_OFFERS_FILE)
     logger.info("wrote %d hours to %s", len(complete), processed / HOURLY_FILE)
 
 
@@ -346,6 +372,33 @@ def hourly_region_series(
     return regional.join([own, other, intervals], how="outer")
 
 
+def hourly_forecasts(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Average day-ahead pre-dispatch forecasts to hours.
+
+    Parameters
+    ----------
+    forecasts : pandas.DataFrame
+        Pre-dispatch regional forecasts for half hours stamped at their
+        end (``DATETIME``), one run per day, with ``TOTALDEMAND``,
+        ``SS_WIND_UIGF`` and ``SS_SOLAR_UIGF``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by hour start, with ``forecast_demand_mw``,
+        ``forecast_wind_available_mw`` and
+        ``forecast_solar_available_mw``.
+    """
+    columns = {
+        "TOTALDEMAND": "forecast_demand_mw",
+        "SS_WIND_UIGF": "forecast_wind_available_mw",
+        "SS_SOLAR_UIGF": "forecast_solar_available_mw",
+    }
+    frame = forecasts.rename(columns={"DATETIME": "SETTLEMENTDATE"})
+    frame = frame.drop_duplicates("SETTLEMENTDATE")
+    return _hourly_mean(frame, columns)
+
+
 def interval_link_limits(
     flows: pd.DataFrame, links: pd.DataFrame, region: str
 ) -> pd.DataFrame:
@@ -505,6 +558,78 @@ def renewable_offer_volumes(
     return totals.round({"volume_mwh": 3})
 
 
+def thermal_offered_capacity(
+    day_offers: pd.DataFrame,
+    interval_offers: pd.DataFrame,
+    units: pd.DataFrame,
+) -> pd.DataFrame:
+    """Return the thermal capacity offered at or below given prices.
+
+    In every interval, each thermal unit's offer bands are filled from
+    the cheapest up to its maximum availability (``MAXAVAIL``); only
+    that part counts as offered. The capacity offered at or below each
+    price in ``THERMAL_OFFER_PRICES``, and in total, is summed over the
+    units, and each hour takes the median over its intervals.
+
+    Parameters
+    ----------
+    day_offers, interval_offers : pandas.DataFrame
+        AEMO energy bids: daily band prices and interval band
+        quantities with ``MAXAVAIL``.
+    units : pandas.DataFrame
+        Output of ``classify_units``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by hour start, with ``offered_mw`` and one column
+        ``offered_at_or_below_<price>_mw`` per price, MW.
+    """
+    category = units.set_index("DUID")["category"]
+    price_columns = [f"PRICEBAND{band}" for band in range(1, N_BANDS + 1)]
+    volume_columns = [f"BANDAVAIL{band}" for band in range(1, N_BANDS + 1)]
+    days = _generation_bids(day_offers).drop_duplicates(
+        ["SETTLEMENTDATE", "DUID"], keep="last"
+    )
+    intervals = _generation_bids(interval_offers)
+    intervals = intervals.loc[intervals["DUID"].map(category) == THERMAL]
+    merged = intervals.merge(
+        days[["SETTLEMENTDATE", "DUID", *price_columns]],
+        on=["SETTLEMENTDATE", "DUID"],
+    )
+    prices = merged[price_columns].apply(pd.to_numeric).to_numpy()
+    bands = merged[volume_columns].apply(pd.to_numeric).fillna(0.0).to_numpy()
+    cap = pd.to_numeric(merged["MAXAVAIL"]).fillna(np.inf).to_numpy()
+    order = np.argsort(prices, axis=1)
+    prices = np.take_along_axis(prices, order, axis=1)
+    bands = np.take_along_axis(bands, order, axis=1)
+    filled_to = np.cumsum(bands, axis=1)
+    offered = np.clip(
+        np.minimum(filled_to, cap[:, None]) - (filled_to - bands), 0.0, None
+    )
+    by_unit = pd.DataFrame(
+        {"offered_mw": offered.sum(axis=1)}
+        | {
+            _offered_column(price): np.where(
+                prices <= price, offered, 0.0
+            ).sum(axis=1)
+            for price in THERMAL_OFFER_PRICES
+        },
+        index=pd.DatetimeIndex(pd.to_datetime(merged["INTERVAL_DATETIME"])),
+    )
+    by_interval = by_unit.groupby(level=0).sum()
+    hourly: pd.DataFrame = by_interval.groupby(
+        hour_start(by_interval.index)
+    ).median()
+    hourly.index.name = "hour_start"
+    return hourly
+
+
+def _offered_column(price_aud_per_mwh: float) -> str:
+    """Name of the column of capacity offered at or below a price."""
+    return f"offered_at_or_below_{price_aud_per_mwh:g}_mw"
+
+
 def _generation_bids(bids: pd.DataFrame) -> pd.DataFrame:
     """Keep energy bids for generation (not the load side of a battery)."""
     keep = bids["BIDTYPE"] == "ENERGY"
@@ -525,11 +650,15 @@ class ProcessedData:
         Unit list with categories, capacities and dispatch dates.
     renewable_offers : pandas.DataFrame
         Available wind and solar output by offer price and month.
+    thermal_offers : pandas.DataFrame
+        Thermal capacity offered at or below given prices, by hour of
+        the offer sample months.
     """
 
     hourly: pd.DataFrame
     units: pd.DataFrame
     renewable_offers: pd.DataFrame
+    thermal_offers: pd.DataFrame
 
 
 def read_processed(data: DataConfig, project_root: Path) -> ProcessedData:
@@ -547,6 +676,11 @@ def read_processed(data: DataConfig, project_root: Path) -> ProcessedData:
         units=read_units(data, project_root),
         renewable_offers=pd.read_csv(
             project_root / data.processed_folder / RENEWABLE_OFFERS_FILE
+        ),
+        thermal_offers=pd.read_csv(
+            project_root / data.processed_folder / THERMAL_OFFERS_FILE,
+            index_col="hour_start",
+            parse_dates=True,
         ),
     )
 

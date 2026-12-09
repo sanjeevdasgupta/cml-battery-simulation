@@ -1,10 +1,11 @@
 """Run replications and compare each estimator with the true effect.
 
 Each replication draws its own period of historical days, simulates
-the market with the battery fleet, computes the true short-run effect
-from the matching counterfactual run, and applies every estimator to
-the observable data only. The factual and counterfactual runs share
-the replication's inputs and random numbers.
+the market with the battery fleet, computes the true short-run and
+long-run effects from the matching counterfactual runs, and applies
+every estimator to the observable data only. The factual and
+counterfactual runs share the replication's inputs and random numbers.
+Each estimate is compared with both true effects.
 """
 
 from __future__ import annotations
@@ -16,7 +17,10 @@ import pandas as pd
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import short_run_counterfactual
+from batsim.counterfactuals import (
+    long_run_counterfactual,
+    short_run_counterfactual,
+)
 from batsim.estimators.base import Estimator
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.naive import NaiveRegression
@@ -28,10 +32,16 @@ from batsim.simulate import SimResult, run_simulation
 
 logger = logging.getLogger(__name__)
 
+SHORT_RUN = "short_run"
+"""True effect with every other participant's offers held fixed."""
+LONG_RUN = "long_run"
+"""True effect with thermal offers responding to the batteries."""
+
 RESULT_COLUMNS = (
     "replication",
     "seed",
     "outcome",
+    "horizon",
     "true_effect",
     "estimator",
     "estimate",
@@ -125,18 +135,25 @@ def run_replication(
     """
     seed = replication_seed(config.monte_carlo.base_seed, replication)
     factual = run_simulation(config, market, days, SeedBundle.from_seed(seed))
-    counterfactual = short_run_counterfactual(factual, config)
+    counterfactuals = {
+        SHORT_RUN: short_run_counterfactual(factual, config),
+        LONG_RUN: long_run_counterfactual(factual, config, market),
+    }
     data = observe(factual, config)
-    rows = []
+    rows: list[dict[str, object]] = []
     for outcome in OUTCOMES:
-        truth = true_effect(factual, counterfactual, outcome)
+        truths = {
+            horizon: true_effect(factual, counterfactual, outcome)
+            for horizon, counterfactual in counterfactuals.items()
+        }
         for estimator in estimators:
             result = estimator.estimate(data, outcome)
-            rows.append(
+            rows.extend(
                 {
                     "replication": replication,
                     "seed": seed,
                     "outcome": outcome,
+                    "horizon": horizon,
                     "true_effect": truth,
                     "estimator": result.estimator_id,
                     "estimate": result.estimate,
@@ -145,6 +162,7 @@ def run_replication(
                     "ci_high": result.ci_high,
                     "runtime_s": result.runtime_s,
                 }
+                for horizon, truth in truths.items()
             )
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
 

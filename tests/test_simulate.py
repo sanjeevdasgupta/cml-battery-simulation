@@ -4,8 +4,12 @@ import numpy as np
 import pytest
 
 from batsim.calibration.market import CalibratedMarket
+from batsim.calibration.offer_response import forecast_residual_demand_mw
 from batsim.config import SimConfig
-from batsim.counterfactuals import short_run_counterfactual
+from batsim.counterfactuals import (
+    long_run_counterfactual,
+    short_run_counterfactual,
+)
 from batsim.inputs.days import InputDays
 from batsim.seeds import SeedBundle
 from batsim.simulate import SimResult, run_simulation
@@ -169,3 +173,50 @@ def test_price_shocks_shift_thermal_offers(
     after = with_shocks.offers[hour].prices_aud_per_mwh[first][0]
     cap = plain.price_cap_aud_per_mwh[hour]
     assert after == pytest.approx(np.clip(before + shock, -1000.0, cap))
+
+
+def test_forecasts_change_plans_but_not_actual_inputs(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    forecasting = dataclasses.replace(
+        config,
+        forecast_errors=dataclasses.replace(config.forecast_errors, scale=1.0),
+    )
+    exact = run_simulation(config, market, days, SeedBundle.from_seed(31))
+    planned = run_simulation(
+        forecasting, market, days, SeedBundle.from_seed(31)
+    )
+    np.testing.assert_array_equal(
+        planned.inputs.demand_mw, exact.inputs.demand_mw
+    )
+    assert not np.allclose(
+        planned.battery_discharge_mw, exact.battery_discharge_mw
+    )
+    _check_energy_balance(exact)
+
+
+def test_thermal_offers_anticipate_the_battery_plan(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    responding = dataclasses.replace(
+        config,
+        offer_response=dataclasses.replace(
+            config.offer_response, enabled=True
+        ),
+    )
+    factual = run_simulation(
+        responding, market, days, SeedBundle.from_seed(41)
+    )
+    plan = factual.battery_plan
+    planned_net = plan.discharge_mw.sum(axis=1) - plan.charge_mw.sum(axis=1)
+    expected = market.offer_response.shift_mw(
+        forecast_residual_demand_mw(factual.inputs) - planned_net
+    )
+    np.testing.assert_array_equal(factual.thermal.shift_mw, expected)
+    _check_energy_balance(factual)
+    short = short_run_counterfactual(factual, responding)
+    long = long_run_counterfactual(factual, responding, market)
+    assert not np.allclose(long.price_aud_per_mwh, short.price_aud_per_mwh)
+    np.testing.assert_array_equal(
+        long.thermal.outage_share, factual.thermal.outage_share
+    )

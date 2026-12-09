@@ -13,9 +13,11 @@ from batsim.data.prepare import (
     coverage_report,
     dispatch_span,
     hour_start,
+    hourly_forecasts,
     hourly_region_series,
     interval_link_limits,
     interval_unit_totals,
+    thermal_offered_capacity,
 )
 
 
@@ -237,3 +239,54 @@ def test_link_limits_are_summed_in_each_direction() -> None:
     assert totals["import_limit_mw"] == pytest.approx(700.0)
     assert totals["export_limit_mw"] == pytest.approx(650.0)
     assert totals["link_import_mw"] == pytest.approx(350.0)
+
+
+def test_half_hour_forecasts_are_averaged_to_hours() -> None:
+    ends = pd.date_range("2025-01-01 00:30", periods=4, freq="30min")
+    forecasts = pd.DataFrame(
+        {
+            "DATETIME": ends,
+            "TOTALDEMAND": ["1000", "1200", "1400", "1400"],
+            "SS_WIND_UIGF": ["100", "300", "0", "0"],
+            "SS_SOLAR_UIGF": ["0", "0", "50", "70"],
+        }
+    )
+    hourly = hourly_forecasts(forecasts)
+    # Half hours ending 00:30 and 01:00 make up the hour from 00:00.
+    assert list(hourly.index) == list(
+        pd.date_range("2025-01-01", periods=2, freq="h")
+    )
+    assert list(hourly["forecast_demand_mw"]) == [1100.0, 1400.0]
+    assert list(hourly["forecast_wind_available_mw"]) == [200.0, 0.0]
+    assert list(hourly["forecast_solar_available_mw"]) == [0.0, 60.0]
+
+
+def test_thermal_capacity_offered_is_capped_and_split_by_price() -> None:
+    bands = range(1, 11)
+    day = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": ["2025-01-01"] * 2,
+            "DUID": ["GAS1", "WIND1"],
+            "BIDTYPE": "ENERGY",
+        }
+        | {f"PRICEBAND{b}": [b * 100.0, 0.0] for b in bands}
+    )
+    intervals = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": ["2025-01-01"] * 2,
+            "DUID": ["GAS1", "WIND1"],
+            "BIDTYPE": "ENERGY",
+            "INTERVAL_DATETIME": ["2025-01-01 04:05"] * 2,
+            "MAXAVAIL": [250.0, 50.0],
+        }
+        | {f"BANDAVAIL{b}": [100.0, 50.0] for b in bands}
+    )
+    units = pd.DataFrame(
+        {"DUID": ["GAS1", "WIND1"], "category": [THERMAL, WIND]}
+    )
+    offered = thermal_offered_capacity(day, intervals, units)
+    row = offered.loc[pd.Timestamp("2025-01-01 04:00")]
+    assert row["offered_mw"] == 250.0
+    assert row["offered_at_or_below_100_mw"] == 100.0
+    assert row["offered_at_or_below_300_mw"] == 250.0
+    assert row["offered_at_or_below_0_mw"] == 0.0

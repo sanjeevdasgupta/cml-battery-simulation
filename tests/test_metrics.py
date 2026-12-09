@@ -15,6 +15,7 @@ def _results(
             "replication": range(n),
             "seed": range(n),
             "outcome": "mean_price",
+            "horizon": "short_run",
             "true_effect": truth,
             "estimator": "example",
             "estimate": estimate,

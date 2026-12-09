@@ -6,7 +6,12 @@ import pytest
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.evaluation.metrics import summarise
-from batsim.evaluation.montecarlo import RESULT_COLUMNS, run_monte_carlo
+from batsim.evaluation.montecarlo import (
+    LONG_RUN,
+    RESULT_COLUMNS,
+    SHORT_RUN,
+    run_monte_carlo,
+)
 from batsim.inputs.days import InputDays
 from batsim.outcomes import OUTCOMES
 
@@ -21,12 +26,13 @@ def small_config(config: SimConfig) -> SimConfig:
     )
 
 
-def test_results_have_one_row_per_replication_outcome_estimator(
+def test_one_row_per_replication_outcome_horizon_and_estimator(
     small_config: SimConfig, market: CalibratedMarket, days: InputDays
 ) -> None:
     results = run_monte_carlo(small_config, market, days)
     assert list(results.columns) == list(RESULT_COLUMNS)
-    assert len(results) == 2 * len(OUTCOMES) * 2
+    assert len(results) == 2 * len(OUTCOMES) * 2 * 2
+    assert set(results["horizon"]) == {SHORT_RUN, LONG_RUN}
     assert results["seed"].nunique() == 2
 
 

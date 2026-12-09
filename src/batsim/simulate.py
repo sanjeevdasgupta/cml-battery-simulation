@@ -4,15 +4,20 @@ One run proceeds in three steps:
 
 1. Draw the period's inputs from historical days, and build every
    participant's offers and bids from them: the calibrated thermal
-   offer stack (shifted by price shocks and reduced by outages when
-   those scenarios are on), wind and solar along their offer curves,
-   imports and exports priced at the neighbour's price, and the
-   thermal fleet's must-run output.
-2. The batteries plan their schedules with perfect foresight of the
-   period. By default they are in competitive equilibrium: each takes
-   prices as given, but the prices are those the batteries' combined
-   operation produces. As a sensitivity, each battery can instead plan
-   against the prices the market would clear at without any battery.
+   offer stack (moved with forecast residual demand, shifted by price
+   shocks and reduced by outages when those scenarios are on), wind
+   and solar along their offer curves, imports and exports priced at
+   the neighbour's price, and the thermal fleet's must-run output.
+2. The batteries plan their schedules for the whole period, with
+   perfect foresight or, in scenario S4, on forecasts of demand and
+   wind and solar availability. By default they are in
+   competitive equilibrium: each takes prices as given, but the prices
+   are those the batteries' combined operation produces. As a
+   sensitivity, each battery can instead plan against the prices the
+   market would clear at without any battery. When thermal offers
+   respond to forecast residual demand (scenario S2), firms anticipate
+   the batteries' plan: plans and thermal offers are updated in turn
+   until the thermal offers no longer change.
 3. The batteries submit their planned quantities as price takers
    (charging bid at the price cap, discharging offered at the price
    floor), and the market is cleared hour by hour. The plan is
@@ -21,12 +26,15 @@ One run proceeds in three steps:
    at that price.
 
 The result keeps every offer and bid that was submitted, so that the
-same market can be cleared again without batteries.
+same market can be cleared again without batteries (short run), and
+the thermal outages, so that the market can be simulated again
+without batteries and with thermal offers responding (long run).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Sequence
 
 import numpy as np
@@ -35,8 +43,14 @@ from batsim.agents.battery import Battery
 from batsim.agents.equilibrium import equilibrium_schedules
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
 from batsim.calibration.market import CalibratedMarket
+from batsim.calibration.offer_response import forecast_residual_demand_mw
 from batsim.config import COMPETITIVE_EQUILIBRIUM, SimConfig
-from batsim.inputs.days import ExogenousInputs, InputDays, draw_inputs
+from batsim.inputs.days import (
+    ExogenousInputs,
+    InputDays,
+    as_forecast,
+    draw_inputs,
+)
 from batsim.inputs.outages import outage_share
 from batsim.market.offers import (
     INTERCONNECTOR,
@@ -46,6 +60,7 @@ from batsim.market.offers import (
     battery_steps,
     combine,
     interconnector_steps,
+    moved_horizontally,
     renewable_offers,
     scaled,
     shifted,
@@ -55,6 +70,31 @@ from batsim.market.period import clear_hours
 from batsim.outcomes import curtailment_mw, net_discharge_mw
 from batsim.seeds import SeedBundle
 from batsim.types import FloatArray
+
+logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True)
+class ThermalConditions:
+    """Hourly changes to the calibrated thermal offer stack.
+
+    Attributes
+    ----------
+    outage_share : numpy.ndarray of float
+        Share of thermal capacity out of service in each hour; every
+        offer loses that share of its quantity.
+    shift_mw : numpy.ndarray of float
+        Horizontal shift of the stack in each hour, MW, from the offer
+        response to forecast residual demand (scenario S2).
+    """
+
+    outage_share: FloatArray
+    shift_mw: FloatArray
+
+    @classmethod
+    def none(cls, n_hours: int) -> ThermalConditions:
+        """Return no outages and no shifts."""
+        return cls(np.zeros(n_hours), np.zeros(n_hours))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,6 +156,8 @@ class SimResult:
         interconnector included.
     must_run_mw : float
         Thermal output that runs regardless of price, MW.
+    thermal : ThermalConditions
+        Outages and shifts applied to the thermal offer stack.
     battery_plan : BatteryOperation
         Charging and discharging the batteries planned.
     price_cap_aud_per_mwh : numpy.ndarray of float
@@ -142,6 +184,7 @@ class SimResult:
     offers: tuple[PriceSteps, ...]
     bids: tuple[PriceSteps, ...]
     must_run_mw: float
+    thermal: ThermalConditions
     battery_plan: BatteryOperation
     price_cap_aud_per_mwh: FloatArray
     price_aud_per_mwh: FloatArray
@@ -230,11 +273,62 @@ def run_simulation(
         if config.outages.enabled
         else np.zeros(inputs.n_hours)
     )
-    offers, bids = build_offers_and_bids(config, market, inputs, outaged)
-    must_run = market.thermal.must_run_mw
-    schedules = plan_batteries(config, market, inputs, offers, bids)
-    plan = BatteryOperation.from_schedules(market.batteries, schedules)
-    return clear_period(config, inputs, offers, bids, must_run, plan)
+    response = config.offer_response
+    residual = forecast_residual_demand_mw(inputs)
+    shift = (
+        market.offer_response.shift_mw(residual)
+        if response.enabled
+        else np.zeros(inputs.n_hours)
+    )
+    for _ in range(response.max_iterations):
+        thermal = ThermalConditions(outaged, shift)
+        offers, bids = build_offers_and_bids(config, market, inputs, thermal)
+        plan = _battery_plan(config, market, inputs, thermal, offers, bids)
+        if not response.enabled:
+            break
+        planned_net = plan.discharge_mw.sum(axis=1) - plan.charge_mw.sum(
+            axis=1
+        )
+        anticipated = market.offer_response.shift_mw(residual - planned_net)
+        if np.array_equal(anticipated, shift):
+            break
+        shift = anticipated
+    else:
+        logger.warning(
+            "thermal offers and battery plans did not settle within %d rounds",
+            response.max_iterations,
+        )
+    return clear_period(
+        config,
+        inputs,
+        offers,
+        bids,
+        market.thermal.must_run_mw,
+        plan,
+        thermal,
+    )
+
+
+def _battery_plan(
+    config: SimConfig,
+    market: CalibratedMarket,
+    inputs: ExogenousInputs,
+    thermal: ThermalConditions,
+    offers: Sequence[PriceSteps],
+    bids: Sequence[PriceSteps],
+) -> BatteryOperation:
+    """Plan the fleet on forecasts, or on actuals with perfect foresight."""
+    if config.forecast_errors.scale > 0:
+        foreseen = as_forecast(inputs, config.forecast_errors.scale)
+        planning_offers, planning_bids = build_offers_and_bids(
+            config, market, foreseen, thermal
+        )
+        schedules = plan_batteries(
+            config, market, foreseen, planning_offers, planning_bids
+        )
+    else:
+        schedules = plan_batteries(config, market, inputs, offers, bids)
+    return BatteryOperation.from_schedules(market.batteries, schedules)
 
 
 def plan_batteries(
@@ -286,6 +380,7 @@ def plan_batteries(
         bids,
         must_run,
         BatteryOperation.none(inputs.n_hours),
+        ThermalConditions.none(inputs.n_hours),
     )
     return [
         optimise_schedule(
@@ -299,7 +394,7 @@ def build_offers_and_bids(
     config: SimConfig,
     market: CalibratedMarket,
     inputs: ExogenousInputs,
-    outage_share_by_hour: FloatArray,
+    thermal: ThermalConditions,
 ) -> tuple[tuple[PriceSteps, ...], tuple[PriceSteps, ...]]:
     """Return the offers and bids of all non-battery participants.
 
@@ -311,20 +406,21 @@ def build_offers_and_bids(
         Calibrated market components.
     inputs : ExogenousInputs
         Hourly wind and solar availability and neighbour's price.
-    outage_share_by_hour : numpy.ndarray of float
-        Share of thermal capacity out of service in each hour; every
-        thermal block loses that share of its capacity.
+    thermal : ThermalConditions
+        Hourly shift of the thermal stack and share of it out of
+        service.
 
     Returns
     -------
     offers : tuple of PriceSteps
         Thermal, wind, solar and import offers, one stack per hour.
-        With price shocks on, thermal offer prices are shifted by the
-        hour's shock.
+        The thermal stack is moved horizontally by the hour's shift,
+        its prices are moved by the hour's price shock (if on), and
+        its quantities are reduced by the hour's outages.
     bids : tuple of PriceSteps
         The export bid, one per hour.
     """
-    thermal = thermal_offers(
+    stack = thermal_offers(
         market.thermal.blocks, config.thermal_supply.offer_steps
     )
     floor = config.market.price_floor_aud_per_mwh
@@ -333,18 +429,19 @@ def build_offers_and_bids(
     bids = []
     shocks = config.price_shocks
     for hour in range(inputs.n_hours):
+        hour_thermal = moved_horizontally(stack, float(thermal.shift_mw[hour]))
         hour_thermal = (
             shifted(
-                thermal,
+                hour_thermal,
                 shocks.scale * float(inputs.price_shock_aud_per_mwh[hour]),
                 floor,
                 float(caps[hour]),
             )
             if shocks.enabled
-            else thermal
+            else hour_thermal
         )
         hour_thermal = scaled(
-            hour_thermal, 1.0 - float(outage_share_by_hour[hour])
+            hour_thermal, 1.0 - float(thermal.outage_share[hour])
         )
         imports, exports = interconnector_steps(
             market.interconnector,
@@ -374,6 +471,7 @@ def clear_period(
     bids: Sequence[PriceSteps],
     must_run_mw: float,
     battery_plan: BatteryOperation,
+    thermal: ThermalConditions,
 ) -> SimResult:
     """Clear the market in every hour, with the batteries' plan added.
 
@@ -390,6 +488,9 @@ def clear_period(
         Thermal output that runs regardless of price, MW.
     battery_plan : BatteryOperation
         Charging and discharging the batteries submit.
+    thermal : ThermalConditions
+        Outages and shifts already applied to the thermal offers,
+        recorded with the result.
 
     Returns
     -------
@@ -419,7 +520,7 @@ def clear_period(
     imports = cleared.offer_dispatch_by([INTERCONNECTOR])[:, 0]
     exports = cleared.bid_dispatch_by([INTERCONNECTOR])[:, 0]
     total_offered = np.array([d.sum() for d in cleared.offer_dispatch_mw])
-    thermal = (
+    thermal_dispatch = (
         cleared.must_run_dispatch_mw
         + total_offered
         - renewables.sum(axis=1)
@@ -431,12 +532,13 @@ def clear_period(
         offers=cleared.offers,
         bids=cleared.bids,
         must_run_mw=must_run_mw,
+        thermal=thermal,
         battery_plan=battery_plan,
         price_cap_aud_per_mwh=caps,
         price_aud_per_mwh=cleared.price_aud_per_mwh,
         wind_dispatch_mw=renewables[:, 0],
         solar_dispatch_mw=renewables[:, 1],
-        thermal_dispatch_mw=thermal,
+        thermal_dispatch_mw=thermal_dispatch,
         battery_charge_mw=cleared.bid_dispatch_by(names),
         battery_discharge_mw=discharge,
         import_mw=imports,

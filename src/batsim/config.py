@@ -210,6 +210,46 @@ class OutageConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class OfferResponseConfig:
+    """Thermal offers responding to forecast residual demand (scenario S2).
+
+    Attributes
+    ----------
+    enabled : bool
+        Whether the thermal offer stack shifts with forecast residual
+        demand net of the batteries' planned operation.
+    n_groups : int
+        Number of equally sized groups of forecast residual demand.
+    cheap_price_aud_per_mwh : float
+        Offer price at or below which observed thermal capacity counts
+        as offered to generate, AUD/MWh.
+    max_iterations : int
+        Most rounds of planning the batteries and updating the thermal
+        offers in search of a fixed point.
+    """
+
+    enabled: bool
+    n_groups: int
+    cheap_price_aud_per_mwh: float
+    max_iterations: int
+
+
+@dataclasses.dataclass(frozen=True)
+class ForecastErrorConfig:
+    """Batteries planning on forecasts rather than actuals.
+
+    Attributes
+    ----------
+    scale : float
+        Factor applied to AEMO's real forecast errors of demand and
+        wind and solar availability when batteries plan: 0 for perfect
+        foresight (the base), 1 for the real forecasts (scenario S4).
+    """
+
+    scale: float
+
+
+@dataclasses.dataclass(frozen=True)
 class InterconnectorConfig:
     """How the link to the neighbouring region is calibrated to data.
 
@@ -441,6 +481,10 @@ class SimConfig:
         Residual price shocks on thermal offers.
     outages : OutageConfig
         Unplanned outages of thermal units.
+    offer_response : OfferResponseConfig
+        Thermal offers responding to forecast residual demand.
+    forecast_errors : ForecastErrorConfig
+        Forecasts the batteries plan on.
     interconnector : InterconnectorConfig
         Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
@@ -463,6 +507,8 @@ class SimConfig:
     thermal_supply: ThermalSupplyConfig
     price_shocks: PriceShockConfig
     outages: OutageConfig
+    offer_response: OfferResponseConfig
+    forecast_errors: ForecastErrorConfig
     interconnector: InterconnectorConfig
     renewables: RenewableConfig
     battery_fleet: BatteryFleetConfig
@@ -508,6 +554,18 @@ class SimConfig:
         _require(
             self.price_shocks.scale >= 0,
             "price_shocks.scale must be non-negative",
+        )
+        _require(
+            self.offer_response.n_groups >= 2,
+            "offer_response.n_groups must be at least 2",
+        )
+        _require(
+            self.offer_response.max_iterations >= 1,
+            "offer_response.max_iterations must be at least 1",
+        )
+        _require(
+            self.forecast_errors.scale >= 0,
+            "forecast_errors.scale must be non-negative",
         )
         outages = self.outages
         _require(

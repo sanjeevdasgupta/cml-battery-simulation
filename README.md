@@ -32,13 +32,15 @@ any purpose with attribution
 (https://aemo.com.au/privacy-and-legal-notices/copyright-permissions).
 They are downloaded with NEMOSIS (UNSW Collaboration on Energy and
 Environmental Markets, https://www.github.com/UNSW-CEEM/NEMOSIS).
+AEMO's pre-dispatch forecasts are downloaded directly from the same
+archive.
 
 The processed hourly inputs are committed in `data/processed/`, so
 the tests and the study run without downloading anything:
 
 | File | Contents |
 | --- | --- |
-| `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price and the limits on flows into and out of South Australia over its interconnectors |
+| `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price, the limits on flows into and out of South Australia over its interconnectors, and AEMO's day-ahead forecasts of demand and of wind and solar availability |
 | `units.csv` | Each South Australian unit: its category (wind, solar, battery, thermal, other) and how it was classified, its maximum output and storage capacity, and its first and last dispatch in the data period |
 | `coverage.csv` | Per month, the hours expected, the hours with all 12 five-minute intervals, and the share of hours missing for each series |
 | `renewable_offers.csv` | For each sampled month, the available wind and solar output offered at each price in their bids |
@@ -72,7 +74,8 @@ Downloading is only needed to rebuild the data from scratch:
 Step 2 downloads several gigabytes into `data/raw/` (not under version
 control) and can take hours. It can be interrupted and restarted;
 tables already saved are skipped. Once the extracts are saved, the
-NEMOSIS cache in `data/raw/nemosis/` can be deleted to free space.
+NEMOSIS and forecast caches in `data/raw/nemosis/` and
+`data/raw/predispatch/` can be deleted to free space.
 
 ## Calibration
 

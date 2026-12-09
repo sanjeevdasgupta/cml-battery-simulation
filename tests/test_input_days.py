@@ -8,13 +8,14 @@ from batsim.config import SimConfig
 from batsim.inputs.days import (
     HOURS_PER_DAY,
     InputDays,
+    as_forecast,
     draw_inputs,
     load_input_days,
 )
 
 
 def test_pool_holds_only_complete_days(days: InputDays) -> None:
-    assert days.values.shape == (len(days.days), HOURS_PER_DAY, 7)
+    assert days.values.shape == (len(days.days), HOURS_PER_DAY, 10)
     assert not np.isnan(days.values).any()
     # 30 September 2025 has missing hours and is left out.
     assert np.datetime64("2025-09-30") not in days.days
@@ -69,3 +70,18 @@ def test_period_longer_than_data_is_rejected(
     )
     with pytest.raises(ValueError, match="shorter"):
         load_input_days(hourly, short, n_days=30)
+
+
+def test_forecast_view_scales_the_real_errors(days: InputDays) -> None:
+    inputs = draw_inputs(days, 3, 15, np.random.default_rng(6))
+    exact = as_forecast(inputs, 0.0)
+    np.testing.assert_allclose(exact.demand_mw, inputs.demand_mw)
+    real = as_forecast(inputs, 1.0)
+    np.testing.assert_allclose(real.demand_mw, inputs.forecast_demand_mw)
+    doubled = as_forecast(inputs, 2.0)
+    np.testing.assert_allclose(
+        doubled.demand_mw - inputs.demand_mw,
+        2.0 * (inputs.forecast_demand_mw - inputs.demand_mw),
+    )
+    assert np.all(doubled.wind_available_mw >= 0.0)
+    np.testing.assert_array_equal(doubled.timestamps, inputs.timestamps)

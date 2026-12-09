@@ -1,10 +1,10 @@
 """Cost of cycling fitted to the real fleet's cycling.
 
-Battery operators trade less than a model with perfect foresight and
-a pure degradation cost would suggest: they face forecast errors,
-warranty limits on cycling, and reasons to keep energy in reserve.
-These are summarised in one effective cost per MWh discharged, chosen
-so that the simulated fleet cycles as often as the real fleet did.
+Battery operators trade less than a model with a pure degradation
+cost would suggest: they face warranty limits on cycling and have
+reasons to keep energy in reserve. These are summarised in one
+effective cost per MWh discharged, chosen so that the simulated fleet
+cycles as often as the real fleet did.
 
 Cycling is measured as equivalent full cycles per day: energy
 discharged in a day divided by the energy capacity of the fleet

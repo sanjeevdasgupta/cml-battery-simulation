@@ -34,6 +34,9 @@ SERIES = (
     "price_shock_aud_per_mwh",
     "import_limit_mw",
     "export_limit_mw",
+    "forecast_demand_mw",
+    "forecast_wind_available_mw",
+    "forecast_solar_available_mw",
 )
 
 
@@ -60,6 +63,10 @@ class ExogenousInputs:
     import_limit_mw, export_limit_mw : numpy.ndarray of float
         Limits on flow into and out of the region over its
         interconnectors, MW.
+    forecast_demand_mw, forecast_wind_available_mw,
+    forecast_solar_available_mw : numpy.ndarray of float
+        AEMO's forecasts of demand and of wind and solar availability,
+        made just before each day starts, MW.
     source_days : numpy.ndarray of datetime64[D]
         Historical day each simulated day was drawn from.
     """
@@ -72,6 +79,9 @@ class ExogenousInputs:
     price_shock_aud_per_mwh: FloatArray
     import_limit_mw: FloatArray
     export_limit_mw: FloatArray
+    forecast_demand_mw: FloatArray
+    forecast_wind_available_mw: FloatArray
+    forecast_solar_available_mw: FloatArray
     source_days: npt.NDArray[np.datetime64]
 
     def __post_init__(self) -> None:
@@ -85,6 +95,9 @@ class ExogenousInputs:
             self.price_shock_aud_per_mwh,
             self.import_limit_mw,
             self.export_limit_mw,
+            self.forecast_demand_mw,
+            self.forecast_wind_available_mw,
+            self.forecast_solar_available_mw,
         )
         if any(len(values) != n_hours for values in series):
             raise ValueError("all input series must have the same length")
@@ -207,6 +220,9 @@ def draw_inputs(
         price_shock_aud_per_mwh=values[:, 4].copy(),
         import_limit_mw=values[:, 5].copy(),
         export_limit_mw=values[:, 6].copy(),
+        forecast_demand_mw=values[:, 7].copy(),
+        forecast_wind_available_mw=values[:, 8].copy(),
+        forecast_solar_available_mw=values[:, 9].copy(),
         source_days=pool.days[chosen],
     )
 
@@ -229,3 +245,48 @@ def _day_of_year(days: npt.NDArray[np.datetime64]) -> IntArray:
     years = days.astype("datetime64[Y]")
     day: IntArray = (days - years.astype("datetime64[D]")).astype(np.intp)
     return day
+
+
+def as_forecast(
+    inputs: ExogenousInputs, error_scale: float
+) -> ExogenousInputs:
+    """Return the inputs as the batteries foresee them.
+
+    Demand and wind and solar availability are moved from their actual
+    values towards (and, for a scale above 1, beyond) AEMO's forecasts:
+    actual plus ``error_scale`` times the forecast error. A scale of 0
+    gives perfect foresight, 1 the real forecasts. Availability is kept
+    non-negative. Everything else is unchanged.
+
+    Parameters
+    ----------
+    inputs : ExogenousInputs
+        Actual inputs of the period.
+    error_scale : float
+        Factor applied to the forecast errors.
+
+    Returns
+    -------
+    ExogenousInputs
+    """
+
+    def foreseen(actual: FloatArray, forecast: FloatArray) -> FloatArray:
+        moved: FloatArray = actual + error_scale * (forecast - actual)
+        return moved
+
+    return dataclasses.replace(
+        inputs,
+        demand_mw=foreseen(inputs.demand_mw, inputs.forecast_demand_mw),
+        wind_available_mw=np.maximum(
+            foreseen(
+                inputs.wind_available_mw, inputs.forecast_wind_available_mw
+            ),
+            0.0,
+        ),
+        solar_available_mw=np.maximum(
+            foreseen(
+                inputs.solar_available_mw, inputs.forecast_solar_available_mw
+            ),
+            0.0,
+        ),
+    )

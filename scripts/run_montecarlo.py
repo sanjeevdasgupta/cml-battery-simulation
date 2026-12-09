@@ -91,6 +91,7 @@ def _readable(summary: pd.DataFrame) -> str:
     """Format the main columns of the summary for the console."""
     columns = [
         "outcome",
+        "horizon",
         "estimator",
         "mean_true_effect",
         "mean_estimate",

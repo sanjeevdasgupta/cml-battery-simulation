@@ -7,6 +7,10 @@ import dataclasses
 from batsim.agents.battery import Battery
 from batsim.calibration.batteries import calibrate_battery_fleet
 from batsim.calibration.interconnector import calibrate_interconnector
+from batsim.calibration.offer_response import (
+    OfferResponse,
+    calibrate_offer_response,
+)
 from batsim.calibration.renewables import (
     RenewableOffers,
     calibrate_renewable_offers,
@@ -39,6 +43,8 @@ class CalibratedMarket:
         Offer curves of wind and solar.
     batteries : tuple of Battery
         Battery fleet, one aggregate battery per duration group.
+    offer_response : OfferResponse
+        Shift of the thermal offer stack by forecast residual demand.
     """
 
     thermal: ThermalSupply
@@ -46,6 +52,7 @@ class CalibratedMarket:
     interconnector: InterconnectorLink
     renewables: RenewableOffers
     batteries: tuple[Battery, ...]
+    offer_response: OfferResponse
 
 
 def calibrate_market(
@@ -78,6 +85,9 @@ def calibrate_market(
         ),
         batteries=calibrate_battery_fleet(
             processed.units, config.battery_fleet
+        ),
+        offer_response=calibrate_offer_response(
+            hourly, processed.thermal_offers, config.offer_response
         ),
     )
 

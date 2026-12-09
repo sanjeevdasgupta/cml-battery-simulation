@@ -18,29 +18,34 @@ COVERAGE_TOLERANCE = 1e-9
 
 
 def summarise(results: pd.DataFrame) -> pd.DataFrame:
-    """Summarise estimator performance per outcome and estimator.
+    """Summarise estimator performance per outcome, horizon and estimator.
 
     Parameters
     ----------
     results : pandas.DataFrame
         Output of ``run_monte_carlo``: one row per replication,
-        outcome and estimator.
+        outcome, horizon of the true effect and estimator.
 
     Returns
     -------
     pandas.DataFrame
-        One row per outcome and estimator with the columns
+        One row per outcome, horizon and estimator with the columns
         ``n_replications``, ``mean_true_effect``, ``mean_estimate``,
         ``bias``, ``bias_mcse``, ``relative_bias``, ``error_sd``,
         ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``
         and ``mean_runtime_s``.
     """
     rows = []
-    for (outcome, estimator), group in results.groupby(
-        ["outcome", "estimator"], sort=False
+    for (outcome, horizon, estimator), group in results.groupby(
+        ["outcome", "horizon", "estimator"], sort=False
     ):
         rows.append(
-            {"outcome": outcome, "estimator": estimator, **_measures(group)}
+            {
+                "outcome": outcome,
+                "horizon": horizon,
+                "estimator": estimator,
+                **_measures(group),
+            }
         )
     return pd.DataFrame(rows)
 

@@ -381,6 +381,54 @@ def shifted(
     )
 
 
+def moved_horizontally(steps: PriceSteps, shift_mw: float) -> PriceSteps:
+    """Return the stack moved horizontally by ``shift_mw``.
+
+    A positive shift adds that much capacity at the lowest offer price
+    and withdraws as much from the most expensive offers, so the total
+    offered is unchanged. A negative shift withdraws capacity from the
+    cheapest offers. Either way, the offer price at each point of the
+    stack becomes the price offered ``shift_mw`` further down (or up)
+    before.
+
+    Parameters
+    ----------
+    steps : PriceSteps
+        Offers of one participant group.
+    shift_mw : float
+        Horizontal shift, MW.
+
+    Returns
+    -------
+    PriceSteps
+        Steps in rising price order.
+    """
+    if shift_mw == 0 or len(steps) == 0:
+        return steps
+    order = np.argsort(steps.prices_aud_per_mwh, kind="stable")
+    prices = steps.prices_aud_per_mwh[order]
+    quantities = steps.quantities_mw[order]
+    owners = steps.owners[order]
+    if shift_mw > 0:
+        prices = np.r_[prices[0], prices]
+        quantities = np.r_[
+            shift_mw, _withdrawn(quantities[::-1], shift_mw)[::-1]
+        ]
+        owners = np.concatenate([owners[:1], owners])
+    else:
+        quantities = _withdrawn(quantities, -shift_mw)
+    return PriceSteps(prices, quantities, owners)
+
+
+def _withdrawn(quantities: FloatArray, amount_mw: float) -> FloatArray:
+    """Remove ``amount_mw`` from the first steps onwards."""
+    before = np.cumsum(quantities) - quantities
+    kept: FloatArray = np.clip(
+        quantities - (amount_mw - before), 0.0, quantities
+    )
+    return np.where(before >= amount_mw, quantities, kept)
+
+
 def without_owners(steps: PriceSteps, owners: Sequence[str]) -> PriceSteps:
     """Return the price steps not submitted by any of ``owners``.
 

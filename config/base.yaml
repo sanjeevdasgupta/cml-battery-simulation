@@ -112,6 +112,36 @@ outages:
   partial_derating: 0.1852
   partial_mean_repair_hours: 118.0
 
+offer_response:
+  # Scenario S2: thermal firms offer more capacity cheaply when they
+  # expect high residual demand, and anticipate the batteries'
+  # operation (Karaduman, 2021, MIT CEEPR Working Paper 2021-005,
+  # https://ceepr.mit.edu/wp-content/uploads/2021/09/2021-005.pdf).
+  # Hours of the offer sample months are split into n_groups equal
+  # groups by forecast residual demand (AEMO pre-dispatch demand minus
+  # wind and solar, net of battery operation). The calibrated thermal
+  # stack moves horizontally by each group's median capacity offered
+  # at or below cheap_price_aud_per_mwh, relative to the average over
+  # the groups. 300 AUD/MWh is where AEMO separates ordinary energy
+  # prices from the cap return (Quarterly Energy Dynamics Q3 2025,
+  # p. 12, footnote 7). Battery plans and thermal offers are updated
+  # in turn until the groups no longer change. Off in the base
+  # scenario.
+  enabled: false
+  n_groups: 10
+  cheap_price_aud_per_mwh: 300.0
+  max_iterations: 10
+
+forecast_errors:
+  # Scenario S4: batteries plan on forecasts of demand and wind and
+  # solar availability, while the market clears on the actual values.
+  # The errors are AEMO's real forecast errors (actual minus the
+  # pre-dispatch run made just before each day), travelling with the
+  # resampled day, times scale. S4 sets 1.0. The base uses 0.0:
+  # perfect foresight. Real batteries re-plan during the day as
+  # forecasts update, so what they know lies between the two.
+  scale: 0.0
+
 interconnector:
   # Trade with Victoria over one aggregated link, following Karaduman
   # (2021), who models "Victoria as a firm bidding in the South
@@ -155,11 +185,13 @@ battery_fleet:
   # least this full, so it cannot profit from running itself down.
   initial_soc_share: 0.5
   # Effective cost of cycling per MWh discharged: physical degradation
-  # plus warranty limits, forecast risk and keeping energy in reserve,
-  # which a model with perfect foresight leaves out. Fitted by
+  # plus warranty limits and keeping energy in reserve, which the model
+  # leaves out. Held fixed across scenarios. Fitted by
   # scripts/calibrate_battery_cycling.py (9 December 2026) so that the
   # simulated fleet cycles 0.61 times a day, as the real fleet did
-  # from August 2025 to July 2026 (AEMO dispatch targets). Refit when
+  # from August 2025 to July 2026 (AEMO dispatch targets). The fit
+  # gives the same value with perfect foresight and with batteries
+  # planning on the real forecasts. Refit when
   # reserves (scenario S3) are switched on, since holding capacity for
   # reserves also reduces cycling.
   degradation_cost_aud_per_mwh: 103.1

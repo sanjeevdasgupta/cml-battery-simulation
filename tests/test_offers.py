@@ -7,6 +7,7 @@ from batsim.market.offers import (
     PriceSteps,
     ThermalBlock,
     combine,
+    moved_horizontally,
     renewable_offers,
     shifted,
     thermal_offers,
@@ -92,3 +93,18 @@ def test_shifted_moves_every_price_within_limits() -> None:
         down.prices_aud_per_mwh, [-1000.0, -50.0, 19900.0]
     )
     np.testing.assert_allclose(down.quantities_mw, steps.quantities_mw)
+
+
+def test_moving_the_stack_right_adds_cheap_and_drops_dear_capacity() -> None:
+    steps = PriceSteps(
+        np.array([50.0, 10.0, 100.0]),
+        np.array([100.0, 100.0, 100.0]),
+        np.array(["b", "a", "c"]),
+    )
+    moved = moved_horizontally(steps, 150.0)
+    np.testing.assert_allclose(moved.prices_aud_per_mwh, [10, 10, 50, 100])
+    np.testing.assert_allclose(moved.quantities_mw, [150, 100, 50, 0])
+    assert moved.owners[0] == "a"
+    left = moved_horizontally(steps, -150.0)
+    np.testing.assert_allclose(left.quantities_mw, [0, 50, 100])
+    assert moved_horizontally(steps, 0.0) is steps
