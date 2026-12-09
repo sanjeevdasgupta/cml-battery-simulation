@@ -2,8 +2,8 @@
 
 Every battery takes prices as given, but the prices are the ones the
 batteries' combined operation produces. Following Hirth (2026), this
-equilibrium is computed as a single linear program over the whole
-period: dispatch the offers, bids and batteries that serve demand at
+equilibrium is computed as a single linear program over the planning
+horizon: dispatch the offers, bids and batteries that serve demand at
 the lowest total cost. Its optimality conditions are those of every
 battery maximising profit against the resulting prices, which are the
 shadow prices of the hourly energy balance. Butters, Dorsey and
@@ -110,6 +110,7 @@ def equilibrium_schedules(
     price_cap_aud_per_mwh: FloatArray,
     settings: BatteryOptimiserConfig,
     reserves: ReserveMarket | None = None,
+    initial_soc_mwh: Sequence[float] | None = None,
 ) -> EquilibriumPlan:
     """Find the batteries' operation in competitive equilibrium.
 
@@ -132,6 +133,10 @@ def equilibrium_schedules(
     reserves : ReserveMarket, optional
         Reserve market the batteries can also sell to; without it,
         batteries trade energy only.
+    initial_soc_mwh : sequence of float, optional
+        Each battery's state of charge at the start, MWh; by default
+        its initial share of its energy capacity. Either way each
+        battery must end at least as full as that initial share.
 
     Returns
     -------
@@ -185,7 +190,9 @@ def equilibrium_schedules(
         )
         for number in range(len(batteries))
     ]
-    for battery, layout in zip(batteries, layouts, strict=True):
+    for number, (battery, layout) in enumerate(
+        zip(batteries, layouts, strict=True)
+    ):
         efficiency = battery.one_way_efficiency
         energy = battery.energy_mwh
         segment_mw = battery.power_mw / n_segments
@@ -211,9 +218,10 @@ def equilibrium_schedules(
         soc_max = battery.soc_max_share * energy
         lower[layout.soc] = soc_min
         upper[layout.soc] = soc_max
-        initial = battery.initial_soc_share * energy
-        lower[layout.soc.start] = upper[layout.soc.start] = initial
-        lower[layout.soc.stop - 1] = max(initial, lower[layout.soc.stop - 1])
+        end = battery.initial_soc_share * energy
+        start = end if initial_soc_mwh is None else initial_soc_mwh[number]
+        lower[layout.soc.start] = upper[layout.soc.start] = start
+        lower[layout.soc.stop - 1] = max(end, lower[layout.soc.stop - 1])
 
         # soc[h + 1] - soc[h] - efficiency * charge + discharge / efficiency
         # (+ regulation delivered / efficiency - absorbed * efficiency) = 0
@@ -480,8 +488,7 @@ def _schedule(
     )
     charge = np.clip(values[layout.charge], 0.0, power)
     discharge = segments.sum(axis=1)
-    degradation = float((segments @ segment_cost).sum())
-    profit = float(prices @ (discharge - charge)) - degradation
+    profit = prices * (discharge - charge) - segments @ segment_cost
     raise_mw = np.zeros(layout.n_hours)
     lower_mw = np.zeros(layout.n_hours)
     if reserves is not None:
@@ -491,16 +498,17 @@ def _schedule(
             reserves.raise_delivery_share * raise_mw
             - reserves.lower_delivery_share * lower_mw
         )
-        profit += float(
-            prices @ delivered
-            + reserves.raise_price_aud_per_mw_h @ raise_mw
-            + reserves.lower_price_aud_per_mw_h @ lower_mw
+        profit = (
+            profit
+            + prices * delivered
+            + reserves.raise_price_aud_per_mw_h * raise_mw
+            + reserves.lower_price_aud_per_mw_h * lower_mw
         )
     return BatterySchedule(
         charge_mw=charge,
         discharge_mw=discharge,
         soc_mwh=values[layout.soc],
-        profit_aud=profit,
+        hourly_profit_aud=profit,
         raise_mw=raise_mw,
         lower_mw=lower_mw,
     )

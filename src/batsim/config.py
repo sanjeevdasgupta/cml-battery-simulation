@@ -210,6 +210,23 @@ class OutageConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class SteepSupplyConfig:
+    """A steeper thermal supply curve (scenario S5).
+
+    Attributes
+    ----------
+    enabled : bool
+        Whether the thermal offer stack is made steeper.
+    slope_factor : float
+        Factor applied to the stack's price slope around its price at
+        the median observed thermal output.
+    """
+
+    enabled: bool
+    slope_factor: float
+
+
+@dataclasses.dataclass(frozen=True)
 class OfferResponseConfig:
     """Thermal offers responding to forecast residual demand (scenario S2).
 
@@ -408,12 +425,18 @@ class BatteryOptimiserConfig:
     mip_relative_gap : float
         Relative optimality gap at which the price-taking solver may
         stop; 0 requires a proven optimum.
+    horizon_hours : int
+        Hours each plan looks ahead.
+    commit_hours : int
+        Hours of each plan carried out before planning again.
     """
 
     planning: str
     degradation_segments: int
     tie_break_aud_per_mwh: float
     mip_relative_gap: float
+    horizon_hours: int
+    commit_hours: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -510,6 +533,8 @@ class SimConfig:
         Unplanned outages of thermal units.
     offer_response : OfferResponseConfig
         Thermal offers responding to forecast residual demand.
+    steep_supply : SteepSupplyConfig
+        A steeper thermal supply curve.
     forecast_errors : ForecastErrorConfig
         Forecasts the batteries plan on.
     reserves : ReserveConfig
@@ -537,6 +562,7 @@ class SimConfig:
     price_shocks: PriceShockConfig
     outages: OutageConfig
     offer_response: OfferResponseConfig
+    steep_supply: SteepSupplyConfig
     forecast_errors: ForecastErrorConfig
     reserves: ReserveConfig
     interconnector: InterconnectorConfig
@@ -592,6 +618,15 @@ class SimConfig:
         _require(
             self.offer_response.max_iterations >= 1,
             "offer_response.max_iterations must be at least 1",
+        )
+        _require(
+            self.steep_supply.slope_factor > 0,
+            "steep_supply.slope_factor must be positive",
+        )
+        optimiser = self.battery_optimiser
+        _require(
+            1 <= optimiser.commit_hours <= optimiser.horizon_hours,
+            "battery_optimiser needs 1 <= commit_hours <= horizon_hours",
         )
         reserves = self.reserves
         _require(

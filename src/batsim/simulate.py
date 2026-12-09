@@ -8,9 +8,9 @@ One run proceeds in three steps:
    shocks and reduced by outages when those scenarios are on), wind
    and solar along their offer curves, imports and exports priced at
    the neighbour's price, and the thermal fleet's must-run output.
-2. The batteries plan their schedules for the whole period, with
-   perfect foresight or, in scenario S4, on forecasts of demand and
-   wind and solar availability. By default they are in
+2. The batteries plan their schedules day by day on a rolling
+   horizon, with perfect foresight or, in scenario S4, on forecasts
+   of demand and wind and solar availability. By default they are in
    competitive equilibrium: each takes prices as given, but the prices
    are those the batteries' combined operation produces. As a
    sensitivity, each battery can instead plan against the prices the
@@ -41,7 +41,11 @@ import numpy as np
 
 from batsim.agents.battery import Battery
 from batsim.agents.equilibrium import ReserveMarket, equilibrium_schedules
-from batsim.agents.optimiser import BatterySchedule, optimise_schedule
+from batsim.agents.optimiser import (
+    BatterySchedule,
+    concatenated,
+    optimise_schedule,
+)
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.offer_response import forecast_residual_demand_mw
 from batsim.config import COMPETITIVE_EQUILIBRIUM, SimConfig
@@ -407,25 +411,69 @@ def plan_batteries(
     offers: Sequence[PriceSteps],
     bids: Sequence[PriceSteps],
 ) -> list[BatterySchedule]:
-    """Plan every battery's operation over the period.
+    """Plan every battery's operation over the period, day by day.
+
+    The batteries plan on a rolling horizon: at the start of each day
+    they plan the next ``battery_optimiser.horizon_hours`` hours, carry
+    out the first ``commit_hours`` of that plan, and plan again from
+    the state of charge reached. At the end of each horizon, every
+    battery must be at least as full as its initial share of capacity.
 
     Parameters
     ----------
     config : SimConfig
-        Simulation configuration; ``battery_optimiser.planning`` sets
-        how batteries plan.
+        Simulation configuration; ``battery_optimiser`` sets how
+        batteries plan and over how many hours.
     market : CalibratedMarket
         Calibrated market components, including the batteries.
     inputs : ExogenousInputs
-        Hourly inputs of the period.
+        Hourly inputs of the period, as the batteries foresee them.
     offers, bids : sequence of PriceSteps
         Offers and bids of all other participants, one stack per hour.
 
     Returns
     -------
     list of BatterySchedule
-        One schedule per battery.
+        One schedule per battery over the whole period.
     """
+    settings = config.battery_optimiser
+    n_hours = inputs.n_hours
+    soc = [
+        battery.initial_soc_share * battery.energy_mwh
+        for battery in market.batteries
+    ]
+    parts: list[list[BatterySchedule]] = []
+    for start in range(0, n_hours, settings.commit_hours):
+        stop = min(start + settings.horizon_hours, n_hours)
+        window = _plan_window(
+            config,
+            market,
+            inputs.hours(start, stop),
+            offers[start:stop],
+            bids[start:stop],
+            soc,
+        )
+        committed = [
+            schedule.first_hours(min(settings.commit_hours, n_hours - start))
+            for schedule in window
+        ]
+        soc = [float(schedule.soc_mwh[-1]) for schedule in committed]
+        parts.append(committed)
+    return [
+        concatenated([part[number] for part in parts])
+        for number in range(len(market.batteries))
+    ]
+
+
+def _plan_window(
+    config: SimConfig,
+    market: CalibratedMarket,
+    inputs: ExogenousInputs,
+    offers: Sequence[PriceSteps],
+    bids: Sequence[PriceSteps],
+    initial_soc_mwh: Sequence[float],
+) -> list[BatterySchedule]:
+    """Plan every battery over one horizon from the given charge."""
     settings = config.battery_optimiser
     floor = config.market.price_floor_aud_per_mwh
     caps = config.market.price_cap_series(inputs.timestamps)
@@ -441,6 +489,7 @@ def plan_batteries(
             caps,
             settings,
             reserve_market(config, inputs),
+            initial_soc_mwh,
         )
         return list(plan.schedules)
     without_batteries = clear_period(
@@ -454,9 +503,12 @@ def plan_batteries(
     )
     return [
         optimise_schedule(
-            battery, without_batteries.price_aud_per_mwh, settings
+            battery,
+            without_batteries.price_aud_per_mwh,
+            settings,
+            initial_soc_mwh=soc,
         )
-        for battery in market.batteries
+        for battery, soc in zip(market.batteries, initial_soc_mwh, strict=True)
     ]
 
 

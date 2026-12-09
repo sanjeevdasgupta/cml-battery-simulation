@@ -20,11 +20,12 @@ from batsim.calibration.renewables import (
 from batsim.calibration.thermal import (
     ThermalSupply,
     calibrate_thermal_supply,
+    steepened,
     thermal_price_shocks,
     thermal_unit_capacities,
 )
 from batsim.config import SimConfig
-from batsim.data.prepare import ProcessedData
+from batsim.data.prepare import ProcessedData, data_period
 from batsim.inputs.days import InputDays, load_input_days
 from batsim.market.offers import InterconnectorLink
 
@@ -63,7 +64,8 @@ def calibrate_market(
     """Calibrate the market components to the processed hourly data.
 
     With reserves on, the batteries take the cost of cycling fitted
-    with reserves modelled.
+    with reserves modelled. With a steep supply curve, the thermal
+    stack is steepened around the median observed thermal output.
 
     Parameters
     ----------
@@ -77,6 +79,19 @@ def calibrate_market(
     CalibratedMarket
     """
     hourly = processed.hourly
+    thermal = calibrate_thermal_supply(
+        hourly, config.data, config.thermal_supply
+    )
+    if config.steep_supply.enabled:
+        median_output = data_period(hourly, config.data)[
+            "thermal_dispatch_mw"
+        ].median()
+        thermal = steepened(
+            thermal,
+            config.steep_supply.slope_factor,
+            float(median_output),
+            config.market.price_floor_aud_per_mwh,
+        )
     batteries = calibrate_battery_fleet(processed.units, config.battery_fleet)
     if config.reserves.enabled:
         batteries = tuple(
@@ -89,9 +104,7 @@ def calibrate_market(
             for battery in batteries
         )
     return CalibratedMarket(
-        thermal=calibrate_thermal_supply(
-            hourly, config.data, config.thermal_supply
-        ),
+        thermal=thermal,
         thermal_unit_capacities_mw=thermal_unit_capacities(processed.units),
         interconnector=calibrate_interconnector(
             hourly, config.data, config.interconnector

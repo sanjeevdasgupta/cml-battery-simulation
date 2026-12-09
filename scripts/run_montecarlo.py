@@ -2,9 +2,12 @@
 
 Usage::
 
-    uv run python scripts/run_montecarlo.py [CONFIG] [--out FOLDER]
+    uv run python scripts/run_montecarlo.py [CONFIG] [--scenario NAME]
+        [--out FOLDER]
 
-Writes three files to the output folder, named with today's date:
+Runs one scenario (default S0, see ``batsim.scenarios``) and writes
+three files to the output folder, named with today's date and the
+scenario:
 the result of every replication, the performance summary, and the
 run's metadata (configuration and data hashes, seed, package version,
 and the calibrated market components).
@@ -28,6 +31,7 @@ from batsim.config import load_config
 from batsim.data.prepare import hourly_inputs_path, read_processed
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import run_monte_carlo
+from batsim.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,6 +49,12 @@ def main() -> None:
         help="configuration file (default: config/base.yaml)",
     )
     parser.add_argument(
+        "--scenario",
+        default="S0",
+        choices=SCENARIOS,
+        help="scenario to run (default: S0)",
+    )
+    parser.add_argument(
         "--out",
         default=ROOT / "results",
         type=Path,
@@ -53,7 +63,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    config = load_config(args.config)
+    config = scenario_config(load_config(args.config), args.scenario)
     processed = read_processed(config.data, ROOT)
     market = calibrate_market(config, processed)
     days = build_input_days(config, processed)
@@ -61,13 +71,17 @@ def main() -> None:
     summary = summarise(results)
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = f"{datetime.date.today().isoformat()}_{args.config.stem}"
+    prefix = (
+        f"{datetime.date.today().isoformat()}_{args.config.stem}"
+        f"_{args.scenario}"
+    )
     results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
     data_file = hourly_inputs_path(config.data, ROOT)
     metadata = {
         "config_file": str(args.config),
         "config_sha256": _sha256(args.config),
+        "scenario": args.scenario,
         "data_file": str(data_file.relative_to(ROOT)),
         "data_sha256": _sha256(data_file),
         "base_seed": config.monte_carlo.base_seed,

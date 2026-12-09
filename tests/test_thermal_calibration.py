@@ -8,10 +8,13 @@ import pytest
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.supply_curve import CUBIC, PIECEWISE_LINEAR
 from batsim.calibration.thermal import (
+    ThermalSupply,
     calibrate_thermal_supply,
+    steepened,
     thermal_price_shocks,
 )
 from batsim.config import DataConfig, SimConfig, ThermalSupplyConfig
+from batsim.market.offers import ThermalBlock
 
 
 @pytest.fixture
@@ -127,3 +130,22 @@ def test_price_shocks_are_what_the_curve_misses(
     # close to the noise added to the prices.
     assert np.corrcoef(shocks.to_numpy(), noise)[0, 1] > 0.99
     assert abs(shocks.mean()) < 1e-6
+
+
+def test_steepening_rotates_around_the_pivot_price() -> None:
+    supply = ThermalSupply(
+        must_run_mw=50.0,
+        blocks=(
+            ThermalBlock("thermal_1", 100.0, 20.0, 60.0),
+            ThermalBlock("thermal_2", 100.0, 60.0, 100.0),
+        ),
+    )
+    # The pivot output 150 MW is the end of the first block (60).
+    steep = steepened(supply, 1.5, 150.0, -1000.0)
+    first, second = steep.blocks
+    assert first.price_start_aud_per_mwh == pytest.approx(0.0)
+    assert first.price_end_aud_per_mwh == pytest.approx(60.0)
+    assert second.price_end_aud_per_mwh == pytest.approx(120.0)
+    assert first.capacity_mw == 100.0
+    floored = steepened(supply, 10.0, 150.0, -100.0)
+    assert floored.blocks[0].price_start_aud_per_mwh == -100.0

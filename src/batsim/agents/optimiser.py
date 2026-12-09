@@ -21,7 +21,7 @@ equally profitable schedules, so the optimal schedule is unique.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import highspy
 import numpy as np
@@ -45,9 +45,9 @@ class BatterySchedule:
     soc_mwh : numpy.ndarray of float
         State of charge at the start of each hour and at the end of
         the last hour (one entry more than the number of hours), MWh.
-    profit_aud : float
-        Energy and reserve revenue minus degradation cost over the
-        period, AUD. Excludes the tie-breaking cost.
+    hourly_profit_aud : numpy.ndarray of float
+        Energy and reserve revenue minus degradation cost in each
+        hour, AUD. Excludes the tie-breaking cost.
     raise_mw, lower_mw : numpy.ndarray of float
         Capacity reserved to raise and to lower output in each hour,
         MW; zero when reserves are not modelled.
@@ -56,15 +56,58 @@ class BatterySchedule:
     charge_mw: FloatArray
     discharge_mw: FloatArray
     soc_mwh: FloatArray
-    profit_aud: float
+    hourly_profit_aud: FloatArray
     raise_mw: FloatArray
     lower_mw: FloatArray
+
+    @property
+    def profit_aud(self) -> float:
+        """Profit over the period, AUD."""
+        return float(self.hourly_profit_aud.sum())
+
+    def first_hours(self, n_hours: int) -> BatterySchedule:
+        """Return the schedule of the first ``n_hours`` hours."""
+        return BatterySchedule(
+            charge_mw=self.charge_mw[:n_hours],
+            discharge_mw=self.discharge_mw[:n_hours],
+            soc_mwh=self.soc_mwh[: n_hours + 1],
+            hourly_profit_aud=self.hourly_profit_aud[:n_hours],
+            raise_mw=self.raise_mw[:n_hours],
+            lower_mw=self.lower_mw[:n_hours],
+        )
 
     @property
     def net_discharge_mw(self) -> FloatArray:
         """Discharging minus charging in each hour, MW."""
         net: FloatArray = self.discharge_mw - self.charge_mw
         return net
+
+
+def concatenated(schedules: Sequence[BatterySchedule]) -> BatterySchedule:
+    """Join consecutive schedules of one battery into one.
+
+    Parameters
+    ----------
+    schedules : sequence of BatterySchedule
+        Schedules of consecutive periods, each starting at the state
+        of charge the previous one ended at.
+
+    Returns
+    -------
+    BatterySchedule
+    """
+    return BatterySchedule(
+        charge_mw=np.concatenate([s.charge_mw for s in schedules]),
+        discharge_mw=np.concatenate([s.discharge_mw for s in schedules]),
+        soc_mwh=np.concatenate(
+            [s.soc_mwh[:-1] for s in schedules] + [schedules[-1].soc_mwh[-1:]]
+        ),
+        hourly_profit_aud=np.concatenate(
+            [s.hourly_profit_aud for s in schedules]
+        ),
+        raise_mw=np.concatenate([s.raise_mw for s in schedules]),
+        lower_mw=np.concatenate([s.lower_mw for s in schedules]),
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -103,6 +146,7 @@ def optimise_schedule(
     prices_aud_per_mwh: FloatArray,
     settings: BatteryOptimiserConfig,
     solver_options: Mapping[str, bool | int | float | str] | None = None,
+    initial_soc_mwh: float | None = None,
 ) -> BatterySchedule:
     """Find the profit-maximising schedule for known hourly prices.
 
@@ -117,6 +161,10 @@ def optimise_schedule(
     solver_options : mapping, optional
         Additional HiGHS options, for example to check that the result
         does not depend on how the solver proceeds.
+    initial_soc_mwh : float, optional
+        State of charge at the start, MWh; by default the battery's
+        initial share of its energy capacity. Either way the battery
+        must end at least as full as that initial share.
 
     Returns
     -------
@@ -130,7 +178,7 @@ def optimise_schedule(
     """
     prices = np.asarray(prices_aud_per_mwh, dtype=np.float64)
     columns = _Columns(len(prices), settings.degradation_segments)
-    model = _build_model(battery, prices, settings, columns)
+    model = _build_model(battery, prices, settings, columns, initial_soc_mwh)
     solver = highspy.Highs()
     solver.setOptionValue("output_flag", False)
     solver.setOptionValue("mip_rel_gap", settings.mip_relative_gap)
@@ -166,6 +214,7 @@ def _build_model(
     prices: FloatArray,
     settings: BatteryOptimiserConfig,
     columns: _Columns,
+    initial_soc_mwh: float | None,
 ) -> highspy.HighsLp:
     """Assemble the mixed-integer program in HiGHS form."""
     n_hours, n_segments = columns.n_hours, columns.n_segments
@@ -192,11 +241,12 @@ def _build_model(
     upper[columns.is_charging] = 1.0
     soc_min = battery.soc_min_share * battery.energy_mwh
     soc_max = battery.soc_max_share * battery.energy_mwh
-    soc_start = battery.initial_soc_share * battery.energy_mwh
+    soc_end = battery.initial_soc_share * battery.energy_mwh
+    soc_start = soc_end if initial_soc_mwh is None else initial_soc_mwh
     soc_lower = np.full(n_hours + 1, soc_min)
     soc_upper = np.full(n_hours + 1, soc_max)
     soc_lower[0] = soc_upper[0] = soc_start
-    soc_lower[-1] = soc_start
+    soc_lower[-1] = soc_end
     lower[columns.soc] = soc_lower
     upper[columns.soc] = soc_upper
 
@@ -292,12 +342,11 @@ def _schedule_from_solution(
     degradation = segments @ segment_marginal_costs(
         battery, settings.degradation_segments
     )
-    profit = float(prices @ (discharge - charge) - degradation.sum())
     return BatterySchedule(
         charge_mw=charge,
         discharge_mw=discharge,
         soc_mwh=values[columns.soc],
-        profit_aud=profit,
+        hourly_profit_aud=prices * (discharge - charge) - degradation,
         raise_mw=np.zeros_like(charge),
         lower_mw=np.zeros_like(charge),
     )

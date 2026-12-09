@@ -11,8 +11,9 @@ from batsim.counterfactuals import (
     short_run_counterfactual,
 )
 from batsim.inputs.days import InputDays
+from batsim.market.offers import without_owners
 from batsim.seeds import SeedBundle
-from batsim.simulate import SimResult, run_simulation
+from batsim.simulate import SimResult, plan_batteries, run_simulation
 
 TOLERANCE = 1e-6
 
@@ -246,3 +247,43 @@ def test_reserves_stay_within_limits_and_regulation_is_dispatched(
         * plan.raise_mw,
     )
     _check_energy_balance(result)
+
+
+def test_rolling_plan_carries_the_state_of_charge(
+    config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    result = run_simulation(config, market, days, SeedBundle.from_seed(61))
+    inputs = result.inputs
+    offers = [
+        without_owners(stack, result.battery_plan.names)
+        for stack in result.offers
+    ]
+    bids = [
+        without_owners(stack, result.battery_plan.names)
+        for stack in result.bids
+    ]
+    schedules = plan_batteries(config, market, inputs, offers, bids)
+    for battery, schedule in zip(market.batteries, schedules, strict=True):
+        efficiency = battery.one_way_efficiency
+        change = (
+            efficiency * schedule.charge_mw
+            - schedule.discharge_mw / efficiency
+        )
+        np.testing.assert_allclose(
+            np.diff(schedule.soc_mwh), change, atol=1e-6
+        )
+        assert len(schedule.charge_mw) == inputs.n_hours
+    # Planning the whole week at once may differ, but not by much.
+    whole = dataclasses.replace(
+        config,
+        battery_optimiser=dataclasses.replace(
+            config.battery_optimiser,
+            horizon_hours=inputs.n_hours,
+            commit_hours=inputs.n_hours,
+        ),
+    )
+    full = plan_batteries(whole, market, inputs, offers, bids)
+    rolling = sum(s.discharge_mw.sum() for s in schedules)
+    assert rolling == pytest.approx(
+        sum(s.discharge_mw.sum() for s in full), rel=0.2
+    )

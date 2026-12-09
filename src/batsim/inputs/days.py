@@ -140,6 +140,22 @@ class ExogenousInputs:
         """Number of hours covered."""
         return len(self.timestamps)
 
+    def hours(self, start: int, stop: int) -> ExogenousInputs:
+        """Return the inputs of hours ``start`` to ``stop`` (exclusive).
+
+        ``source_days`` keeps the days the selected hours fall on.
+        """
+        hourly = {
+            field.name: getattr(self, field.name)[start:stop]
+            for field in dataclasses.fields(self)
+            if field.name != "source_days"
+        }
+        first_day = start // HOURS_PER_DAY
+        last_day = -(-stop // HOURS_PER_DAY)
+        return ExogenousInputs(
+            **hourly, source_days=self.source_days[first_day:last_day]
+        )
+
 
 @dataclasses.dataclass(frozen=True)
 class InputDays:

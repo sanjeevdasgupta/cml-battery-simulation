@@ -44,6 +44,64 @@ class ThermalSupply:
     blocks: tuple[ThermalBlock, ...]
 
 
+def steepened(
+    supply: ThermalSupply,
+    factor: float,
+    pivot_output_mw: float,
+    price_floor_aud_per_mwh: float,
+) -> ThermalSupply:
+    """Return the thermal stack with its price slope multiplied.
+
+    The stack rotates around its price at ``pivot_output_mw``: offers
+    below that output become cheaper and offers above it dearer, each
+    by ``factor`` times their distance from the pivot price. Prices
+    are kept at or above the price floor.
+
+    Parameters
+    ----------
+    supply : ThermalSupply
+        Calibrated thermal fleet.
+    factor : float
+        Factor applied to the slope, for example 1.5.
+    pivot_output_mw : float
+        Thermal output, must-run included, at which the price is kept,
+        MW.
+    price_floor_aud_per_mwh : float
+        Market price floor, AUD/MWh.
+
+    Returns
+    -------
+    ThermalSupply
+    """
+    blocks = supply.blocks
+    ends = np.cumsum([block.capacity_mw for block in blocks])
+    starts = ends - np.array([block.capacity_mw for block in blocks])
+    position = pivot_output_mw - supply.must_run_mw
+    index = int(np.clip(np.searchsorted(ends, position), 0, len(blocks) - 1))
+    block = blocks[index]
+    share = float(
+        np.clip((position - starts[index]) / block.capacity_mw, 0.0, 1.0)
+    )
+    pivot = block.price_start_aud_per_mwh + share * (
+        block.price_end_aud_per_mwh - block.price_start_aud_per_mwh
+    )
+
+    def rotated(price: float) -> float:
+        return max(pivot + factor * (price - pivot), price_floor_aud_per_mwh)
+
+    return ThermalSupply(
+        must_run_mw=supply.must_run_mw,
+        blocks=tuple(
+            dataclasses.replace(
+                block,
+                price_start_aud_per_mwh=rotated(block.price_start_aud_per_mwh),
+                price_end_aud_per_mwh=rotated(block.price_end_aud_per_mwh),
+            )
+            for block in blocks
+        ),
+    )
+
+
 def calibrate_thermal_supply(
     hourly: pd.DataFrame, data: DataConfig, supply: ThermalSupplyConfig
 ) -> ThermalSupply:

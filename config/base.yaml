@@ -132,6 +132,16 @@ offer_response:
   cheap_price_aud_per_mwh: 300.0
   max_iterations: 10
 
+steep_supply:
+  # Scenario S5: the thermal offer stack's price slope is multiplied by
+  # slope_factor, rotating around its price at the median observed
+  # thermal output. Offers below that output become cheaper and those
+  # above it dearer, so the curvature changes rather than the general
+  # price level. Tests how estimators cope with stronger nonlinearity
+  # (outline: supply curve slope +50%). Off in the base scenario.
+  enabled: false
+  slope_factor: 1.5
+
 forecast_errors:
   # Scenario S4: batteries plan on forecasts of demand and wind and
   # solar availability, while the market clears on the actual values.
@@ -165,7 +175,7 @@ reserves:
   # Cost of cycling with reserves modelled, fitted with
   # scripts/calibrate_battery_cycling.py --reserves (9 December 2026),
   # since the base value already absorbs reserve behaviour. At this
-  # cost the simulated fleet cycles 0.59 times a day (observed 0.61).
+  # cost the simulated fleet cycles 0.60 times a day (observed 0.61).
   degradation_cost_aud_per_mwh: 93.8
 
 interconnector:
@@ -212,14 +222,13 @@ battery_fleet:
   initial_soc_share: 0.5
   # Effective cost of cycling per MWh discharged: physical degradation
   # plus warranty limits and keeping energy in reserve, which the model
-  # leaves out. Held fixed across scenarios. Fitted by
-  # scripts/calibrate_battery_cycling.py (9 December 2026) so that the
-  # simulated fleet cycles 0.61 times a day, as the real fleet did
-  # from August 2025 to July 2026 (AEMO dispatch targets). The fit
-  # gives the same value with perfect foresight and with batteries
-  # planning on the real forecasts. Refit when
-  # reserves (scenario S3) are switched on, since holding capacity for
-  # reserves also reduces cycling.
+  # leaves out. Fitted by scripts/calibrate_battery_cycling.py
+  # (9 December 2026, rolling 48-hour horizon) so that the simulated
+  # fleet cycles 0.61 times a day, as the real fleet did from August
+  # 2025 to July 2026 (AEMO dispatch targets). The fit gives the same
+  # value with perfect foresight and with batteries planning on the
+  # real forecasts. Held fixed across scenarios except S3, which has
+  # its own value (reserves.degradation_cost_aud_per_mwh).
   degradation_cost_aud_per_mwh: 103.1
   # Small quadratic degradation term that makes each battery's
   # optimisation problem strictly convex, so its schedule is unique.
@@ -244,7 +253,7 @@ battery_optimiser:
   # How batteries plan. competitive_equilibrium: every battery takes
   # prices as given, but prices reflect the batteries' combined
   # operation; computed as one cost-minimising linear program per
-  # period, as in Hirth (2026, The overlooked price feedback,
+  # planning horizon, as in Hirth (2026, The overlooked price feedback,
   # arXiv:2609.35111, Appendix A4, https://arxiv.org/abs/2609.35111).
   # price_taking: each battery plans against the prices without any
   # battery (a sensitivity that overstates battery operation).
@@ -261,6 +270,13 @@ battery_optimiser:
   # Required optimality: 0 means the solver must prove the schedule
   # is optimal, not just close to optimal.
   mip_relative_gap: 0.0
+  # Rolling horizon: at the start of each day the batteries plan the
+  # next 48 hours and carry out the first 24, then plan again. Each
+  # plan must end with every battery at least as full as its initial
+  # share. In scenario S4 the second day uses that day's forecast,
+  # which AEMO publishes only at its start: a small look-ahead.
+  horizon_hours: 48
+  commit_hours: 24
 
 estimators:
   naive_regression:
