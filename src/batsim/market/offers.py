@@ -14,7 +14,6 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from batsim.config import RenewableConfig
 from batsim.types import FloatArray, StrArray
 
 WIND = "wind"
@@ -155,48 +154,49 @@ def _block_offers(block: ThermalBlock, steps_per_block: int) -> PriceSteps:
 def renewable_offers(
     wind_available_mw: float,
     solar_available_mw: float,
-    renewables: RenewableConfig,
+    wind_prices_aud_per_mwh: Sequence[float],
+    solar_prices_aud_per_mwh: Sequence[float],
     price_floor_aud_per_mwh: float,
+    price_cap_aud_per_mwh: float,
 ) -> PriceSteps:
-    """Offer wind and solar output in two steps each.
+    """Offer wind and solar output in equal tranches along their curves.
 
-    A share ``renewables.floor_share`` of available output is offered
-    at the price floor and the rest at
-    ``renewables.offer_price_aud_per_mwh``.
+    Each technology's available output is split into as many equal
+    tranches as it has prices, each offered at its price, kept within
+    the price floor and cap.
 
     Parameters
     ----------
     wind_available_mw, solar_available_mw : float
         Output that could be generated this hour, MW.
-    renewables : RenewableConfig
-        Offer behaviour of wind and solar generators.
-    price_floor_aud_per_mwh : float
-        Market price floor, AUD/MWh.
+    wind_prices_aud_per_mwh, solar_prices_aud_per_mwh : sequence of float
+        Offer price of each tranche, AUD/MWh.
+    price_floor_aud_per_mwh, price_cap_aud_per_mwh : float
+        Market price floor and cap this hour, AUD/MWh.
 
     Returns
     -------
     PriceSteps
-        Four offers, owned by ``"wind"`` and ``"solar"``.
+        One offer per tranche, owned by ``"wind"`` or ``"solar"``.
     """
-    share = renewables.floor_share
-    quantities = np.array(
-        [
-            share * wind_available_mw,
-            (1.0 - share) * wind_available_mw,
-            share * solar_available_mw,
-            (1.0 - share) * solar_available_mw,
-        ]
-    )
-    prices = np.array(
-        [
-            price_floor_aud_per_mwh,
-            renewables.offer_price_aud_per_mwh,
-            price_floor_aud_per_mwh,
-            renewables.offer_price_aud_per_mwh,
-        ]
-    )
-    owners = np.array([WIND, WIND, SOLAR, SOLAR])
-    return PriceSteps(prices, quantities, owners)
+    parts = []
+    for owner, available, curve in (
+        (WIND, wind_available_mw, wind_prices_aud_per_mwh),
+        (SOLAR, solar_available_mw, solar_prices_aud_per_mwh),
+    ):
+        n_steps = len(curve)
+        parts.append(
+            PriceSteps(
+                np.clip(
+                    np.asarray(curve, dtype=np.float64),
+                    price_floor_aud_per_mwh,
+                    price_cap_aud_per_mwh,
+                ),
+                np.full(n_steps, available / n_steps),
+                np.full(n_steps, owner),
+            )
+        )
+    return combine(parts)
 
 
 def battery_steps(

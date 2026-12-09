@@ -199,9 +199,6 @@ class DataConfig:
     offer_sample_months : tuple of str
         Months (``YYYY-MM``) for which offer data are downloaded for
         calibration.
-    offer_check_month : str
-        Month (``YYYY-MM``) of offer data used to check the
-        calibration.
     raw_folder, processed_folder : str
         Folders, relative to the project root, for downloaded and for
         processed data.
@@ -215,7 +212,6 @@ class DataConfig:
     period_start: str
     period_end: str
     offer_sample_months: tuple[str, ...]
-    offer_check_month: str
     raw_folder: str
     processed_folder: str
     registration_file: str
@@ -223,19 +219,16 @@ class DataConfig:
 
 @dataclasses.dataclass(frozen=True)
 class RenewableConfig:
-    """Offer behaviour of wind and solar generators.
+    """How wind and solar offer curves are calibrated to their bids.
 
     Attributes
     ----------
-    floor_share : float
-        Share of available output offered at the price floor, between
-        0 and 1.
-    offer_price_aud_per_mwh : float
-        Offer price of the remaining available output, AUD/MWh.
+    offer_steps : int
+        Number of equal tranches each technology offers its available
+        output in.
     """
 
-    floor_share: float
-    offer_price_aud_per_mwh: float
+    offer_steps: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -457,8 +450,8 @@ class SimConfig:
             "the data period starts before the first price cap period",
         )
         _require(
-            0.0 <= self.renewables.floor_share <= 1.0,
-            "renewables.floor_share must be between 0 and 1",
+            self.renewables.offer_steps >= 1,
+            "renewables.offer_steps must be at least 1",
         )
         self._check_data()
         self._check_thermal_supply()
@@ -524,7 +517,7 @@ class SimConfig:
             (end - start).days >= self.simulation.n_days,
             "the data period is shorter than a simulated period",
         )
-        for month in (*data.offer_sample_months, data.offer_check_month):
+        for month in data.offer_sample_months:
             _require(
                 _is_iso_date(f"{month}-01"),
                 f"offer month {month!r} must be in YYYY-MM format",

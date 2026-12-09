@@ -319,8 +319,10 @@ def build_offers_and_bids(
         renewables = renewable_offers(
             float(inputs.wind_available_mw[hour]),
             float(inputs.solar_available_mw[hour]),
-            config.renewables,
+            market.renewables.wind_prices_aud_per_mwh,
+            market.renewables.solar_prices_aud_per_mwh,
             floor,
+            float(caps[hour]),
         )
         offers.append(combine([thermal, renewables, imports]))
         bids.append(exports)

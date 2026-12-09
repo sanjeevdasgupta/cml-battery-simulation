@@ -22,7 +22,7 @@ from batsim.calibration.cycling import (
 )
 from batsim.calibration.market import calibrate_market
 from batsim.config import load_config
-from batsim.data.prepare import read_hourly_inputs, read_units
+from batsim.data.prepare import read_processed
 from batsim.inputs.days import load_input_days
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,14 +40,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     config = load_config(args.config)
-    hourly = read_hourly_inputs(config.data, ROOT)
-    units = read_units(config.data, ROOT)
+    processed = read_processed(config.data, ROOT)
     settings = config.cycling_calibration
     target = observed_cycles_per_day(
-        hourly, units, settings.observed_start, settings.observed_end
+        processed.hourly,
+        processed.units,
+        settings.observed_start,
+        settings.observed_end,
     )
-    market = calibrate_market(config, hourly, units)
-    days = load_input_days(hourly, config.data, config.simulation.n_days)
+    market = calibrate_market(config, processed)
+    days = load_input_days(
+        processed.hourly, config.data, config.simulation.n_days
+    )
     cost, cycles = fit_cycling_cost(config, market, days, target)
     print(f"Observed cycles per day: {target:.3f}")
     print(f"Fitted cost of cycling:  {cost:.1f} AUD/MWh discharged")

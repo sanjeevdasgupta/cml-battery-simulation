@@ -16,6 +16,7 @@ data/processed/*
 !data/processed/hourly_inputs.csv
 !data/processed/units.csv
 !data/processed/coverage.csv
+!data/processed/renewable_offers.csv
 results/
 
 # Notebooks

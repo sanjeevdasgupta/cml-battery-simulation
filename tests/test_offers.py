@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from batsim.calibration.market import CalibratedMarket
-from batsim.config import RenewableConfig, SimConfig
+from batsim.config import SimConfig
 from batsim.market.offers import (
     PriceSteps,
     ThermalBlock,
@@ -45,17 +45,21 @@ def test_calibrated_stack_covers_thermal_capacity(
     assert total == pytest.approx(config.thermal_supply.capacity_mw)
 
 
-def test_renewable_offers_split_by_floor_share() -> None:
-    renewables = RenewableConfig(
-        floor_share=0.25, offer_price_aud_per_mwh=-30.0
+def test_renewable_offers_follow_each_curve() -> None:
+    offers = renewable_offers(
+        800.0, 400.0, [-1200.0, -30.0], [-50.0, 25000.0], -1000.0, 20300.0
     )
-    offers = renewable_offers(800.0, 400.0, renewables, -1000.0)
     wind = offers.owners == "wind"
     solar = offers.owners == "solar"
-    assert offers.quantities_mw[wind].sum() == pytest.approx(800.0)
-    assert offers.quantities_mw[solar].sum() == pytest.approx(400.0)
-    at_floor = offers.prices_aud_per_mwh == -1000.0
-    assert offers.quantities_mw[at_floor].sum() == pytest.approx(300.0)
+    np.testing.assert_allclose(offers.quantities_mw[wind], [400.0, 400.0])
+    np.testing.assert_allclose(offers.quantities_mw[solar], [200.0, 200.0])
+    # Prices outside the floor and cap are kept within them.
+    np.testing.assert_allclose(
+        offers.prices_aud_per_mwh[wind], [-1000.0, -30.0]
+    )
+    np.testing.assert_allclose(
+        offers.prices_aud_per_mwh[solar], [-50.0, 20300.0]
+    )
 
 
 def test_combine_keeps_all_steps() -> None:

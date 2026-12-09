@@ -14,9 +14,11 @@ before it was downloaded take a category from their station (see
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from batsim.config import DataConfig
@@ -47,6 +49,8 @@ REGULAR_RUN = 0
 HOURLY_FILE = "hourly_inputs.csv"
 UNITS_FILE = "units.csv"
 COVERAGE_FILE = "coverage.csv"
+RENEWABLE_OFFERS_FILE = "renewable_offers.csv"
+N_BANDS = 10
 
 
 def prepare_inputs(data: DataConfig, project_root: Path) -> None:
@@ -117,6 +121,19 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
     logger.info("dropped %d incomplete hours", len(hourly) - len(complete))
     complete.round(3).to_csv(processed / HOURLY_FILE)
     units.to_csv(processed / UNITS_FILE, index=False)
+    offers = pd.concat(
+        [
+            renewable_offer_volumes(
+                pd.read_parquet(extracts / f"biddayoffer_d_{label}.parquet"),
+                pd.read_parquet(extracts / f"bidperoffer_d_{label}.parquet"),
+                pd.read_parquet(extracts / f"unit_dispatch_{label}.parquet"),
+                units,
+            ).assign(month=label)
+            for label in data.offer_sample_months
+        ],
+        ignore_index=True,
+    )
+    offers.to_csv(processed / RENEWABLE_OFFERS_FILE, index=False)
     logger.info("wrote %d hours to %s", len(complete), processed / HOURLY_FILE)
 
 
@@ -343,6 +360,129 @@ def dispatch_span(unit_dispatch: pd.DataFrame) -> pd.DataFrame:
         times.groupby(active["DUID"])
         .agg(first_dispatch="min", last_dispatch="max")
         .reset_index()
+    )
+
+
+def renewable_offer_volumes(
+    day_offers: pd.DataFrame,
+    interval_offers: pd.DataFrame,
+    unit_dispatch: pd.DataFrame,
+    units: pd.DataFrame,
+) -> pd.DataFrame:
+    """Return the available wind and solar output offered at each price.
+
+    Each unit offers its output in ten price bands (prices fixed for
+    the trading day in ``BIDDAYOFFER_D``, quantities per interval in
+    ``BIDPEROFFER_D``). A wind or solar unit can only generate up to
+    its availability, so in every interval the bands are filled from
+    the cheapest up to the unit's availability (``DISPATCHLOAD``), and
+    only that part counts as offered.
+
+    Parameters
+    ----------
+    day_offers, interval_offers : pandas.DataFrame
+        AEMO energy bids: daily band prices and interval band
+        quantities.
+    unit_dispatch : pandas.DataFrame
+        AEMO unit dispatch with ``AVAILABILITY``.
+    units : pandas.DataFrame
+        Output of ``classify_units``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``technology`` (``"wind"`` or ``"solar"``), ``price_aud_per_mwh``
+        and ``volume_mwh``, summed over the month for each technology
+        and price.
+    """
+    category = units.set_index("DUID")["category"]
+    price_columns = [f"PRICEBAND{band}" for band in range(1, N_BANDS + 1)]
+    volume_columns = [f"BANDAVAIL{band}" for band in range(1, N_BANDS + 1)]
+    days = _generation_bids(day_offers).drop_duplicates(
+        ["SETTLEMENTDATE", "DUID"], keep="last"
+    )
+    intervals = _generation_bids(interval_offers)
+    intervals = intervals.loc[
+        intervals["DUID"].map(category).isin([WIND, SOLAR])
+    ]
+    dispatch = _regular_run(unit_dispatch)[
+        ["SETTLEMENTDATE", "DUID", "AVAILABILITY"]
+    ].rename(columns={"SETTLEMENTDATE": "INTERVAL_DATETIME"})
+    merged = intervals.merge(
+        days[["SETTLEMENTDATE", "DUID", *price_columns]],
+        on=["SETTLEMENTDATE", "DUID"],
+    ).merge(dispatch, on=["INTERVAL_DATETIME", "DUID"])
+    prices = merged[price_columns].apply(pd.to_numeric).to_numpy()
+    bands = merged[volume_columns].apply(pd.to_numeric).fillna(0.0).to_numpy()
+    available = pd.to_numeric(merged["AVAILABILITY"]).fillna(0.0).to_numpy()
+    # Fill the bands from the cheapest up to the unit's availability.
+    order = np.argsort(prices, axis=1)
+    prices = np.take_along_axis(prices, order, axis=1)
+    bands = np.take_along_axis(bands, order, axis=1)
+    filled_to = np.cumsum(bands, axis=1)
+    offered = np.clip(
+        np.minimum(filled_to, available[:, None]) - (filled_to - bands),
+        0.0,
+        None,
+    )
+    technology = np.repeat(merged["DUID"].map(category).to_numpy(), N_BANDS)
+    volumes = pd.DataFrame(
+        {
+            "technology": technology,
+            "price_aud_per_mwh": prices.ravel(),
+            "volume_mwh": offered.ravel() / INTERVALS_PER_HOUR,
+        }
+    )
+    volumes = volumes.loc[volumes["volume_mwh"] > 0]
+    totals: pd.DataFrame = volumes.groupby(
+        ["technology", "price_aud_per_mwh"], as_index=False
+    ).agg(volume_mwh=("volume_mwh", "sum"))
+    return totals.round({"volume_mwh": 3})
+
+
+def _generation_bids(bids: pd.DataFrame) -> pd.DataFrame:
+    """Keep energy bids for generation (not the load side of a battery)."""
+    keep = bids["BIDTYPE"] == "ENERGY"
+    if "DIRECTION" in bids:
+        keep &= bids["DIRECTION"].fillna("GEN") == "GEN"
+    return bids.loc[keep]
+
+
+@dataclasses.dataclass(frozen=True)
+class ProcessedData:
+    """The processed data files the model is calibrated to.
+
+    Attributes
+    ----------
+    hourly : pandas.DataFrame
+        Hourly inputs indexed by hour start.
+    units : pandas.DataFrame
+        Unit list with categories, capacities and dispatch dates.
+    renewable_offers : pandas.DataFrame
+        Available wind and solar output by offer price and month.
+    """
+
+    hourly: pd.DataFrame
+    units: pd.DataFrame
+    renewable_offers: pd.DataFrame
+
+
+def read_processed(data: DataConfig, project_root: Path) -> ProcessedData:
+    """Read all processed data files.
+
+    Parameters
+    ----------
+    data : DataConfig
+        File locations.
+    project_root : Path
+        Project folder; paths in ``data`` are relative to it.
+    """
+    return ProcessedData(
+        hourly=read_hourly_inputs(data, project_root),
+        units=read_units(data, project_root),
+        renewable_offers=pd.read_csv(
+            project_root / data.processed_folder / RENEWABLE_OFFERS_FILE
+        ),
     )
 
 

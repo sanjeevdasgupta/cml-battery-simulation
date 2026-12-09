@@ -159,8 +159,7 @@ def download_data(data: DataConfig, project_root: Path) -> None:
                 {"DUID": duids},
             ),
         )
-    offer_months = [*data.offer_sample_months, data.offer_check_month]
-    for label in offer_months:
+    for label in data.offer_sample_months:
         month = datetime.date.fromisoformat(f"{label}-01")
         for table in ("BIDDAYOFFER_D", "BIDPEROFFER_D"):
             _save_once(

@@ -7,7 +7,7 @@ import pytest
 
 from batsim.calibration.market import CalibratedMarket, calibrate_market
 from batsim.config import SimConfig, load_config
-from batsim.data.prepare import read_hourly_inputs, read_units
+from batsim.data.prepare import ProcessedData, read_processed
 from batsim.inputs.days import InputDays, load_input_days
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -33,23 +33,23 @@ def config(base_config: SimConfig) -> SimConfig:
 
 
 @pytest.fixture(scope="session")
-def hourly(base_config: SimConfig) -> pd.DataFrame:
-    """The committed processed hourly data."""
-    return read_hourly_inputs(base_config.data, PROJECT_ROOT)
+def processed(base_config: SimConfig) -> ProcessedData:
+    """The committed processed data."""
+    return read_processed(base_config.data, PROJECT_ROOT)
 
 
 @pytest.fixture(scope="session")
-def units(base_config: SimConfig) -> pd.DataFrame:
-    """The committed processed unit list."""
-    return read_units(base_config.data, PROJECT_ROOT)
+def hourly(processed: ProcessedData) -> pd.DataFrame:
+    """The committed processed hourly data."""
+    return processed.hourly
 
 
 @pytest.fixture(scope="session")
 def market(
-    base_config: SimConfig, hourly: pd.DataFrame, units: pd.DataFrame
+    base_config: SimConfig, processed: ProcessedData
 ) -> CalibratedMarket:
     """Market components calibrated to the committed processed data."""
-    return calibrate_market(base_config, hourly, units)
+    return calibrate_market(base_config, processed)
 
 
 @pytest.fixture(scope="session")

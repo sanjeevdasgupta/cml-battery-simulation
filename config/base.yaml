@@ -76,11 +76,11 @@ data:
   period_start: "2024-08-01"  # inclusive
   period_end: "2026-08-01"  # exclusive
   # Offer data are very large, so they are downloaded for the middle
-  # month of each season of the first year (spring, summer, autumn,
-  # winter), plus one month in the second summer to check the offer
-  # calibration.
-  offer_sample_months: ["2024-10", "2025-01", "2025-04", "2025-07"]
-  offer_check_month: "2026-01"
+  # month of each season (spring, summer, autumn, winter) in both
+  # years, so every season is represented equally.
+  offer_sample_months:
+    ["2024-10", "2025-01", "2025-04", "2025-07",
+     "2025-10", "2026-01", "2026-04", "2026-07"]
   raw_folder: data/raw
   processed_folder: data/processed
   # AEMO's NEM Registration and Exemption List, which gives each unit's
@@ -103,10 +103,11 @@ interconnector:
   limit_scale: 1.0
 
 renewables:
-  # Wind and solar offer a share of their available output at the
-  # price floor and the rest at offer_price. Illustrative values.
-  floor_share: 0.5
-  offer_price_aud_per_mwh: -30.0
+  # Wind and solar each offer their available output in offer_steps
+  # equal tranches, priced at the volume-weighted quantiles of the
+  # offer prices observed in their bids in the sampled months (see
+  # batsim.calibration.renewables).
+  offer_steps: 10
 
 battery_fleet:
   # The simulated fleet is South Australia's batteries that dispatched
@@ -136,7 +137,7 @@ battery_fleet:
   # from August 2025 to July 2026 (AEMO dispatch targets). Refit when
   # reserves (scenario S3) are switched on, since holding capacity for
   # reserves also reduces cycling.
-  degradation_cost_aud_per_mwh: 107.8
+  degradation_cost_aud_per_mwh: 103.1
   # Small quadratic degradation term that makes each battery's
   # optimisation problem strictly convex, so its schedule is unique.
   # With 0.1, the term adds 5% to the linear degradation cost at

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import dataclasses
 
-import pandas as pd
-
 from batsim.agents.battery import Battery
 from batsim.calibration.batteries import calibrate_battery_fleet
 from batsim.calibration.interconnector import calibrate_interconnector
+from batsim.calibration.renewables import (
+    RenewableOffers,
+    calibrate_renewable_offers,
+)
 from batsim.calibration.thermal import ThermalSupply, calibrate_thermal_supply
 from batsim.config import SimConfig
+from batsim.data.prepare import ProcessedData
 from batsim.market.offers import InterconnectorLink
 
 
@@ -24,17 +27,20 @@ class CalibratedMarket:
         Must-run output and offer stack of the thermal fleet.
     interconnector : InterconnectorLink
         Limits and price margins of the link to the neighbour.
+    renewables : RenewableOffers
+        Offer curves of wind and solar.
     batteries : tuple of Battery
         Battery fleet, one aggregate battery per duration group.
     """
 
     thermal: ThermalSupply
     interconnector: InterconnectorLink
+    renewables: RenewableOffers
     batteries: tuple[Battery, ...]
 
 
 def calibrate_market(
-    config: SimConfig, hourly: pd.DataFrame, units: pd.DataFrame
+    config: SimConfig, processed: ProcessedData
 ) -> CalibratedMarket:
     """Calibrate the market components to the processed hourly data.
 
@@ -42,15 +48,14 @@ def calibrate_market(
     ----------
     config : SimConfig
         Simulation configuration.
-    hourly : pandas.DataFrame
-        Processed hourly inputs indexed by hour start.
-    units : pandas.DataFrame
-        Processed list of units.
+    processed : ProcessedData
+        Processed hourly inputs, unit list and renewable offers.
 
     Returns
     -------
     CalibratedMarket
     """
+    hourly = processed.hourly
     return CalibratedMarket(
         thermal=calibrate_thermal_supply(
             hourly, config.data, config.thermal_supply
@@ -58,5 +63,10 @@ def calibrate_market(
         interconnector=calibrate_interconnector(
             hourly, config.data, config.interconnector
         ),
-        batteries=calibrate_battery_fleet(units, config.battery_fleet),
+        renewables=calibrate_renewable_offers(
+            processed.renewable_offers, config.renewables.offer_steps
+        ),
+        batteries=calibrate_battery_fleet(
+            processed.units, config.battery_fleet
+        ),
     )
