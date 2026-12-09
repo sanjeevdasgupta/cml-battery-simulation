@@ -354,7 +354,9 @@ class _MonotoneSpline:
         lower = np.full(design.shape[1], -np.inf)
         lower[shifts.shape[1] :] = 0.0
         upper = np.full(design.shape[1], np.inf)
-        result = optimize.lsq_linear(design, y, bounds=(lower, upper))
+        result = optimize.lsq_linear(
+            design, y, bounds=(lower, upper), method="bvls"
+        )
         return cls(knots, result.x)
 
     def curve(self, x: FloatArray) -> FloatArray:

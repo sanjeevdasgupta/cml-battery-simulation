@@ -301,7 +301,9 @@ def _fit_spline(
         lower[-n_load:] = 0.0
     elif sign < 0:
         upper[-n_load:] = 0.0
-    fit = optimize.lsq_linear(design, target, bounds=(lower, upper))
+    fit = optimize.lsq_linear(
+        design, target, bounds=(lower, upper), method="bvls"
+    )
     coefficients = fit.x
 
     def predict(new: FloatArray) -> FloatArray:
