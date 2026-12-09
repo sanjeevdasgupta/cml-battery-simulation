@@ -92,12 +92,36 @@ uv run python scripts/calibrate_supply_curve.py
 This writes the fit statistics and coefficients to
 `results/calibration/`.
 
+The batteries' cost of cycling is fitted so that the simulated fleet
+cycles as often as the real fleet did, with and without reserves:
+
+```bash
+uv run python scripts/calibrate_battery_cycling.py
+uv run python scripts/calibrate_battery_cycling.py --reserves
+```
+
+How closely each scenario reproduces the real market, on the same
+historical days, is checked with:
+
+```bash
+uv run python scripts/check_realism.py      # all scenarios, 8 periods each
+```
+
+This writes the comparison and the hourly price profiles to
+`results/`. Statistics the calibration targets are marked.
+
 ## Running the study
 
 ```bash
-uv run python scripts/run_montecarlo.py            # uses config/base.yaml
+uv run python scripts/run_montecarlo.py                 # scenario S0
+uv run python scripts/run_montecarlo.py --scenario S3   # S0 to S6
 uv run python scripts/run_montecarlo.py other.yaml --out results/
 ```
+
+The scenarios are defined in `batsim/scenarios.py`: S0 is the base,
+S1 to S5 each switch on one feature (thermal outages, price shocks,
+thermal offers responding to residual demand, reserves, real
+forecasts, a steeper supply curve), and S6 combines S1 to S4.
 
 Each replication simulates 90 consecutive days starting on a random
 date in the data period. Every simulated day is a historical day,
