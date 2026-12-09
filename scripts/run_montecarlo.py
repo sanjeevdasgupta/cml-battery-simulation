@@ -25,7 +25,11 @@ import pandas as pd
 import batsim
 from batsim.calibration.market import calibrate_market
 from batsim.config import load_config
-from batsim.data.prepare import hourly_inputs_path, read_hourly_inputs
+from batsim.data.prepare import (
+    hourly_inputs_path,
+    read_hourly_inputs,
+    read_units,
+)
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import run_monte_carlo
 from batsim.inputs.days import load_input_days
@@ -56,7 +60,7 @@ def main() -> None:
 
     config = load_config(args.config)
     hourly = read_hourly_inputs(config.data, ROOT)
-    market = calibrate_market(config, hourly)
+    market = calibrate_market(config, hourly, read_units(config.data, ROOT))
     days = load_input_days(hourly, config.data, config.simulation.n_days)
     results = run_monte_carlo(config, market, days)
     summary = summarise(results)

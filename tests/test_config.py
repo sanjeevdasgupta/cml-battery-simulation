@@ -39,7 +39,7 @@ def test_unknown_key_rejected(tmp_path: Path, base_raw: dict) -> None:
 
 def test_missing_key_rejected(tmp_path: Path, base_raw: dict) -> None:
     raw = base_raw
-    del raw["batteries"][0]["power_mw"]
+    del raw["battery_fleet"]["fleet_scale"]
     with pytest.raises(ConfigError, match="missing keys"):
         load_config(_write(tmp_path, raw))
 
@@ -98,10 +98,9 @@ def test_price_cap_before_first_period_raises(config: SimConfig) -> None:
         market.price_cap_at(datetime.datetime(2020, 1, 1))
 
 
-def test_battery_derived_quantities(config: SimConfig) -> None:
-    bat = config.batteries[0]
-    assert bat.one_way_efficiency == pytest.approx(0.85**0.5)
-    # q = 0.1 * 10 / 300
-    assert bat.quadratic_degradation_aud_per_mw2h == pytest.approx(
-        0.1 * 10.0 / 300.0
-    )
+def test_fleet_month_outside_data_rejected(
+    tmp_path: Path, base_raw: dict
+) -> None:
+    base_raw["battery_fleet"]["fleet_month"] = "2023-01"
+    with pytest.raises(ConfigError, match="fleet_month"):
+        load_config(_write(tmp_path, base_raw))

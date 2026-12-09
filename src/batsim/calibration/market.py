@@ -6,6 +6,8 @@ import dataclasses
 
 import pandas as pd
 
+from batsim.agents.battery import Battery
+from batsim.calibration.batteries import calibrate_battery_fleet
 from batsim.calibration.interconnector import calibrate_interconnector
 from batsim.calibration.thermal import ThermalSupply, calibrate_thermal_supply
 from batsim.config import SimConfig
@@ -22,14 +24,17 @@ class CalibratedMarket:
         Must-run output and offer stack of the thermal fleet.
     interconnector : InterconnectorLink
         Limits and price margins of the link to the neighbour.
+    batteries : tuple of Battery
+        Battery fleet, one aggregate battery per duration group.
     """
 
     thermal: ThermalSupply
     interconnector: InterconnectorLink
+    batteries: tuple[Battery, ...]
 
 
 def calibrate_market(
-    config: SimConfig, hourly: pd.DataFrame
+    config: SimConfig, hourly: pd.DataFrame, units: pd.DataFrame
 ) -> CalibratedMarket:
     """Calibrate the market components to the processed hourly data.
 
@@ -39,6 +44,8 @@ def calibrate_market(
         Simulation configuration.
     hourly : pandas.DataFrame
         Processed hourly inputs indexed by hour start.
+    units : pandas.DataFrame
+        Processed list of units.
 
     Returns
     -------
@@ -51,4 +58,5 @@ def calibrate_market(
         interconnector=calibrate_interconnector(
             hourly, config.data, config.interconnector
         ),
+        batteries=calibrate_battery_fleet(units, config.battery_fleet),
     )

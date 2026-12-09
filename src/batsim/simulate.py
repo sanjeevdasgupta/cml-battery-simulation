@@ -7,9 +7,11 @@ One run proceeds in three steps:
    offer stack, wind and solar in two price steps, imports and exports
    priced at the neighbour's price, and the thermal fleet's must-run
    output.
-2. Each battery plans its schedule. It takes prices as given and
-   foresees perfectly the prices the market would clear at without
-   any battery.
+2. The batteries plan their schedules with perfect foresight of the
+   period. By default they are in competitive equilibrium: each takes
+   prices as given, but the prices are those the batteries' combined
+   operation produces. As a sensitivity, each battery can instead plan
+   against the prices the market would clear at without any battery.
 3. The batteries submit their planned quantities as price takers
    (charging bid at the price cap, discharging offered at the price
    floor), and the market is cleared hour by hour. The plan is
@@ -28,9 +30,11 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from batsim.agents.battery import Battery
+from batsim.agents.equilibrium import equilibrium_schedules
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
 from batsim.calibration.market import CalibratedMarket
-from batsim.config import SimConfig
+from batsim.config import COMPETITIVE_EQUILIBRIUM, SimConfig
 from batsim.inputs.days import ExogenousInputs, InputDays, draw_inputs
 from batsim.market.offers import (
     INTERCONNECTOR,
@@ -55,8 +59,8 @@ class BatteryOperation:
 
     Attributes
     ----------
-    names : tuple of str
-        Battery names, in the order of the columns below.
+    batteries : tuple of Battery
+        The batteries, in the order of the columns below.
     charge_mw : numpy.ndarray of float
         Planned charging, MW, one row per hour and one column per
         battery.
@@ -64,9 +68,14 @@ class BatteryOperation:
         Planned discharging, MW, same shape as ``charge_mw``.
     """
 
-    names: tuple[str, ...]
+    batteries: tuple[Battery, ...]
     charge_mw: FloatArray
     discharge_mw: FloatArray
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Battery names, in column order."""
+        return tuple(battery.name for battery in self.batteries)
 
     @classmethod
     def none(cls, n_hours: int) -> BatteryOperation:
@@ -75,11 +84,13 @@ class BatteryOperation:
 
     @classmethod
     def from_schedules(
-        cls, names: Sequence[str], schedules: Sequence[BatterySchedule]
+        cls,
+        batteries: Sequence[Battery],
+        schedules: Sequence[BatterySchedule],
     ) -> BatteryOperation:
         """Collect individual schedules into one fleet plan."""
         return cls(
-            names=tuple(names),
+            batteries=tuple(batteries),
             charge_mw=np.column_stack([s.charge_mw for s in schedules]),
             discharge_mw=np.column_stack([s.discharge_mw for s in schedules]),
         )
@@ -207,6 +218,53 @@ def run_simulation(
     )
     offers, bids = build_offers_and_bids(config, market, inputs)
     must_run = market.thermal.must_run_mw
+    schedules = plan_batteries(config, market, inputs, offers, bids)
+    plan = BatteryOperation.from_schedules(market.batteries, schedules)
+    return clear_period(config, inputs, offers, bids, must_run, plan)
+
+
+def plan_batteries(
+    config: SimConfig,
+    market: CalibratedMarket,
+    inputs: ExogenousInputs,
+    offers: Sequence[PriceSteps],
+    bids: Sequence[PriceSteps],
+) -> list[BatterySchedule]:
+    """Plan every battery's operation over the period.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration; ``battery_optimiser.planning`` sets
+        how batteries plan.
+    market : CalibratedMarket
+        Calibrated market components, including the batteries.
+    inputs : ExogenousInputs
+        Hourly inputs of the period.
+    offers, bids : sequence of PriceSteps
+        Offers and bids of all other participants, one stack per hour.
+
+    Returns
+    -------
+    list of BatterySchedule
+        One schedule per battery.
+    """
+    settings = config.battery_optimiser
+    floor = config.market.price_floor_aud_per_mwh
+    caps = config.market.price_cap_series(inputs.timestamps)
+    must_run = market.thermal.must_run_mw
+    if settings.planning == COMPETITIVE_EQUILIBRIUM:
+        plan = equilibrium_schedules(
+            market.batteries,
+            inputs.demand_mw,
+            must_run,
+            offers,
+            bids,
+            floor,
+            caps,
+            settings,
+        )
+        return list(plan.schedules)
     without_batteries = clear_period(
         config,
         inputs,
@@ -215,18 +273,12 @@ def run_simulation(
         must_run,
         BatteryOperation.none(inputs.n_hours),
     )
-    schedules = [
+    return [
         optimise_schedule(
-            battery,
-            without_batteries.price_aud_per_mwh,
-            config.battery_optimiser,
+            battery, without_batteries.price_aud_per_mwh, settings
         )
-        for battery in config.batteries
+        for battery in market.batteries
     ]
-    plan = BatteryOperation.from_schedules(
-        [battery.name for battery in config.batteries], schedules
-    )
-    return clear_period(config, inputs, offers, bids, must_run, plan)
 
 
 def build_offers_and_bids(

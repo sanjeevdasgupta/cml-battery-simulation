@@ -64,7 +64,7 @@ ignore_missing_imports = true
 # highspy ships without complete type information, so calls into it
 # cannot be checked.
 [[tool.mypy.overrides]]
-module = ["batsim.agents.optimiser"]
+module = ["batsim.agents.optimiser", "batsim.agents.equilibrium"]
 disallow_untyped_calls = false
 
 [tool.pytest.ini_options]

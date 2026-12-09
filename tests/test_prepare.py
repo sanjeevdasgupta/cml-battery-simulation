@@ -11,6 +11,7 @@ from batsim.data.prepare import (
     classify_units,
     complete_hours,
     coverage_report,
+    dispatch_span,
     hour_start,
     hourly_region_series,
     interval_unit_totals,
@@ -44,6 +45,8 @@ def registration() -> pd.DataFrame:
             ],
             "Maximum storage capacity": [194.0, None, None, None, 41.0]
             + [None, None],
+            "Max Cap generation (MW)": [150.0, 100.0, 50.0, 50.0, 41.0]
+            + [20.0, 10.0],
         }
     )
 
@@ -77,6 +80,7 @@ def test_units_classified_by_registration_then_station(
     units = classify_units(registration, unit_details, "SA1").set_index("DUID")
     assert units.loc["HPR1", "category"] == BATTERY
     assert units.loc["HPR1", "storage_mwh"] == 194.0
+    assert units.loc["HPR1", "capacity_mw"] == 150.0
     assert units.loc["WF1", "category"] == WIND
     # Old split battery units take the category of their station.
     assert units.loc["HPRL1", "category"] == BATTERY
@@ -187,3 +191,21 @@ def test_incomplete_hours_are_dropped() -> None:
         index=hours,
     )
     assert list(complete_hours(hourly).index) == [hours[0]]
+
+
+def test_dispatch_span_ignores_idle_intervals() -> None:
+    ends = pd.to_datetime(
+        ["2025-01-01 00:05", "2025-01-01 00:10", "2025-01-01 00:15"]
+    )
+    dispatch = pd.DataFrame(
+        {
+            "SETTLEMENTDATE": list(ends) * 2,
+            "DUID": ["A"] * 3 + ["B"] * 3,
+            "INTERVENTION": 0,
+            "TOTALCLEARED": [0.0, -5.0, 3.0, 0.0, 0.0, 0.0],
+        }
+    )
+    span = dispatch_span(dispatch).set_index("DUID")
+    assert list(span.index) == ["A"]
+    assert span.loc["A", "first_dispatch"] == ends[1]
+    assert span.loc["A", "last_dispatch"] == ends[2]

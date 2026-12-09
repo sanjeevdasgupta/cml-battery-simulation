@@ -27,7 +27,8 @@ import highspy
 import numpy as np
 from scipy import sparse
 
-from batsim.config import BatteryConfig, BatteryOptimiserConfig
+from batsim.agents.battery import Battery
+from batsim.config import BatteryOptimiserConfig
 from batsim.types import FloatArray, IntArray
 
 
@@ -93,7 +94,7 @@ class _Columns:
 
 
 def optimise_schedule(
-    battery: BatteryConfig,
+    battery: Battery,
     prices_aud_per_mwh: FloatArray,
     settings: BatteryOptimiserConfig,
     solver_options: Mapping[str, bool | int | float | str] | None = None,
@@ -102,7 +103,7 @@ def optimise_schedule(
 
     Parameters
     ----------
-    battery : BatteryConfig
+    battery : Battery
         Physical and cost parameters of the battery.
     prices_aud_per_mwh : numpy.ndarray of float
         Energy price in each hour, AUD/MWh.
@@ -139,9 +140,7 @@ def optimise_schedule(
     return _schedule_from_solution(battery, prices, settings, columns, values)
 
 
-def _segment_marginal_costs(
-    battery: BatteryConfig, n_segments: int
-) -> FloatArray:
+def segment_marginal_costs(battery: Battery, n_segments: int) -> FloatArray:
     """Marginal degradation cost of each discharge segment, AUD/MWh.
 
     The quadratic term 0.5 * q * d**2 has marginal cost q * d. Each
@@ -158,7 +157,7 @@ def _segment_marginal_costs(
 
 
 def _build_model(
-    battery: BatteryConfig,
+    battery: Battery,
     prices: FloatArray,
     settings: BatteryOptimiserConfig,
     columns: _Columns,
@@ -173,7 +172,7 @@ def _build_model(
     # Objective (maximised): revenue minus degradation and tie-break.
     cost = np.zeros(columns.total)
     cost[columns.charge] = -prices - tie_break
-    segment_costs = _segment_marginal_costs(battery, n_segments)
+    segment_costs = segment_marginal_costs(battery, n_segments)
     cost[columns.discharge] = (
         prices[:, np.newaxis]
         - segment_costs[np.newaxis, :]
@@ -264,7 +263,7 @@ def _build_model(
 
 
 def _schedule_from_solution(
-    battery: BatteryConfig,
+    battery: Battery,
     prices: FloatArray,
     settings: BatteryOptimiserConfig,
     columns: _Columns,
@@ -285,7 +284,7 @@ def _schedule_from_solution(
     )
     charge = np.clip(values[columns.charge], 0.0, power)
     discharge = segments.sum(axis=1)
-    degradation = segments @ _segment_marginal_costs(
+    degradation = segments @ segment_marginal_costs(
         battery, settings.degradation_segments
     )
     profit = float(prices @ (discharge - charge) - degradation.sum())

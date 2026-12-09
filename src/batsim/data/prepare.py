@@ -83,17 +83,24 @@ def prepare_inputs(data: DataConfig, project_root: Path) -> None:
         data.region,
         data.neighbour_region,
     )
-    unit_intervals = pd.concat(
-        [
-            interval_unit_totals(
-                pd.read_parquet(
-                    extracts / f"unit_dispatch_{month:%Y-%m}.parquet"
-                ),
-                units,
-            )
-            for month in month_starts(start.date(), end.date())
-        ]
+    totals = []
+    spans = []
+    for month in month_starts(start.date(), end.date()):
+        dispatch = pd.read_parquet(
+            extracts / f"unit_dispatch_{month:%Y-%m}.parquet"
+        )
+        totals.append(interval_unit_totals(dispatch, units))
+        spans.append(dispatch_span(dispatch))
+    unit_intervals = pd.concat(totals)
+    span = (
+        pd.concat(spans)
+        .groupby("DUID")
+        .agg(
+            first_dispatch=("first_dispatch", "min"),
+            last_dispatch=("last_dispatch", "max"),
+        )
     )
+    units = units.merge(span, on="DUID", how="left")
     # Monthly downloads overlap by the interval ending at midnight.
     unit_intervals = unit_intervals[
         ~unit_intervals.index.duplicated(keep="first")
@@ -192,7 +199,8 @@ def classify_units(
     ----------
     registration : pandas.DataFrame
         Registration list with ``Region``, ``DUID``, ``Fuel Source -
-        Primary`` and ``Maximum storage capacity``.
+        Primary``, ``Max Cap generation (MW)`` and ``Maximum storage
+        capacity``.
     unit_details : pandas.DataFrame
         AEMO unit details with ``DUID``, ``REGIONID``, ``STATIONID``
         and ``DISPATCHTYPE``.
@@ -204,7 +212,8 @@ def classify_units(
     pandas.DataFrame
         Columns ``DUID``, ``STATIONID``, ``DISPATCHTYPE``,
         ``category``, ``classified_by`` (``"registration"``,
-        ``"station"`` or ``"none"``) and ``storage_mwh``.
+        ``"station"`` or ``"none"``), ``capacity_mw`` (maximum
+        generation) and ``storage_mwh``.
 
     Notes
     -----
@@ -229,11 +238,16 @@ def classify_units(
     registered["category"] = (
         registered["Fuel Source - Primary"].map(CATEGORY_BY_FUEL).fillna(OTHER)
     )
+    registered["capacity_mw"] = pd.to_numeric(
+        registered["Max Cap generation (MW)"], errors="coerce"
+    )
     registered["storage_mwh"] = pd.to_numeric(
         registered["Maximum storage capacity"], errors="coerce"
     )
     units = details.merge(
-        registered[["DUID", "category", "storage_mwh"]], on="DUID", how="left"
+        registered[["DUID", "category", "capacity_mw", "storage_mwh"]],
+        on="DUID",
+        how="left",
     )
     units["classified_by"] = (
         units["category"].notna().map({True: "registration", False: "none"})
@@ -305,6 +319,52 @@ def hourly_region_series(
         {"RRP": "neighbour_price_aud_per_mwh"},
     )
     return regional.join([own, other, intervals], how="outer")
+
+
+def dispatch_span(unit_dispatch: pd.DataFrame) -> pd.DataFrame:
+    """Return each unit's first and last interval with non-zero dispatch.
+
+    Parameters
+    ----------
+    unit_dispatch : pandas.DataFrame
+        AEMO unit dispatch (``DISPATCHLOAD``).
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``DUID``, ``first_dispatch`` and ``last_dispatch`` (interval
+        ends), for units that dispatched at all.
+    """
+    dispatch = _regular_run(unit_dispatch)
+    cleared = pd.to_numeric(dispatch["TOTALCLEARED"], errors="coerce")
+    active = dispatch.loc[cleared.fillna(0.0) != 0.0]
+    times = pd.to_datetime(active["SETTLEMENTDATE"])
+    return (
+        times.groupby(active["DUID"])
+        .agg(first_dispatch="min", last_dispatch="max")
+        .reset_index()
+    )
+
+
+def read_units(data: DataConfig, project_root: Path) -> pd.DataFrame:
+    """Read the processed list of units.
+
+    Parameters
+    ----------
+    data : DataConfig
+        File locations.
+    project_root : Path
+        Project folder; paths in ``data`` are relative to it.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per unit, with dispatch dates parsed.
+    """
+    return pd.read_csv(
+        project_root / data.processed_folder / UNITS_FILE,
+        parse_dates=["first_dispatch", "last_dispatch"],
+    )
 
 
 def interval_unit_totals(

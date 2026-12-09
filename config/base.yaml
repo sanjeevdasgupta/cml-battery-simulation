@@ -108,29 +108,63 @@ renewables:
   floor_share: 0.5
   offer_price_aud_per_mwh: -30.0
 
-batteries:
-  # One aggregated battery. Illustrative size.
-  - name: fleet_aggregate
-    power_mw: 300.0
-    energy_mwh: 600.0
-    # Source: National Renewable Energy Laboratory (2024). 2024
-    # Annual Technology Baseline: Utility-Scale Battery Storage.
-    # https://atb.nrel.gov/electricity/2024/utility-scale_battery_storage
-    round_trip_efficiency: 0.85
-    soc_min_share: 0.05
-    soc_max_share: 0.95
-    # State of charge at the start of each optimisation period, as a
-    # share of energy capacity. The battery must end the period at
-    # least this full, so it cannot profit from running itself down.
-    initial_soc_share: 0.5
-    degradation_cost_aud_per_mwh: 10.0
-    # Small quadratic degradation term that makes the battery's
-    # optimisation problem strictly convex, so its schedule is unique.
-    # With 0.1, the term adds 5% to the linear degradation cost at
-    # full discharge power.
-    quadratic_degradation_factor: 0.1
+battery_fleet:
+  # The simulated fleet is South Australia's batteries that dispatched
+  # in fleet_month (AEMO dispatch data; power is "Max Cap generation
+  # (MW)" and energy "Maximum storage capacity" in AEMO's NEM
+  # Registration and Exemption List), grouped by storage duration into
+  # one aggregate battery per group: up to 1.5 h, 1.5 to 3 h, and over
+  # 3 h. fleet_scale scales every group (the fleet-size factor).
+  fleet_month: "2026-07"
+  duration_bounds_hours: [1.5, 3.0]
+  fleet_scale: 1.0
+  # Source: National Renewable Energy Laboratory (2024). 2024
+  # Annual Technology Baseline: Utility-Scale Battery Storage.
+  # https://atb.nrel.gov/electricity/2024/utility-scale_battery_storage
+  round_trip_efficiency: 0.85
+  soc_min_share: 0.05
+  soc_max_share: 0.95
+  # State of charge at the start of each optimisation period, as a
+  # share of energy capacity. Each battery must end the period at
+  # least this full, so it cannot profit from running itself down.
+  initial_soc_share: 0.5
+  # Effective cost of cycling per MWh discharged: physical degradation
+  # plus warranty limits, forecast risk and keeping energy in reserve,
+  # which a model with perfect foresight leaves out. Fitted by
+  # scripts/calibrate_battery_cycling.py (9 December 2026) so that the
+  # simulated fleet cycles 0.61 times a day, as the real fleet did
+  # from August 2025 to July 2026 (AEMO dispatch targets). Refit when
+  # reserves (scenario S3) are switched on, since holding capacity for
+  # reserves also reduces cycling.
+  degradation_cost_aud_per_mwh: 107.8
+  # Small quadratic degradation term that makes each battery's
+  # optimisation problem strictly convex, so its schedule is unique.
+  # With 0.1, the term adds 5% to the linear degradation cost at
+  # full discharge power.
+  quadratic_degradation_factor: 0.1
+
+cycling_calibration:
+  # The cost of cycling (battery_fleet.degradation_cost_aud_per_mwh)
+  # is fitted so that the simulated fleet cycles as often as the real
+  # fleet did, measured from AEMO dispatch targets over the last year
+  # of data, when all batteries were registered as bidirectional
+  # units. Run scripts/calibrate_battery_cycling.py to refit it.
+  observed_start: "2025-08-01"
+  observed_end: "2026-08-01"
+  n_periods: 8
+  seed: 20261209
+  tolerance_cycles_per_day: 0.02
+  max_degradation_cost_aud_per_mwh: 300.0
 
 battery_optimiser:
+  # How batteries plan. competitive_equilibrium: every battery takes
+  # prices as given, but prices reflect the batteries' combined
+  # operation; computed as one cost-minimising linear program per
+  # period, as in Hirth (2026, The overlooked price feedback,
+  # arXiv:2609.35111, Appendix A4, https://arxiv.org/abs/2609.35111).
+  # price_taking: each battery plans against the prices without any
+  # battery (a sensitivity that overstates battery operation).
+  planning: competitive_equilibrium
   # The quadratic degradation term is approximated by this many
   # straight segments of increasing slope, so the battery problem can
   # be solved as a mixed-integer linear program.

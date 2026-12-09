@@ -3,15 +3,18 @@ import dataclasses
 import numpy as np
 import pytest
 
+from batsim.agents.battery import Battery
 from batsim.agents.optimiser import BatterySchedule, optimise_schedule
-from batsim.config import BatteryConfig, BatteryOptimiserConfig, SimConfig
+from batsim.calibration.market import CalibratedMarket
+from batsim.config import BatteryOptimiserConfig, SimConfig
 
 TOLERANCE = 1e-6
 
 
 @pytest.fixture(scope="module")
-def battery(config: SimConfig) -> BatteryConfig:
-    return config.batteries[0]
+def battery(market: CalibratedMarket) -> Battery:
+    """The fleet's medium-duration battery (about two hours)."""
+    return market.batteries[1]
 
 
 @pytest.fixture(scope="module")
@@ -27,7 +30,7 @@ def _daily_prices(n_days: int) -> np.ndarray:
     return np.tile(day, n_days)
 
 
-def _check_physics(battery: BatteryConfig, schedule: BatterySchedule) -> None:
+def _check_physics(battery: Battery, schedule: BatterySchedule) -> None:
     eff = battery.one_way_efficiency
     expected_soc = schedule.soc_mwh[:-1] + (
         eff * schedule.charge_mw - schedule.discharge_mw / eff
@@ -45,7 +48,7 @@ def _check_physics(battery: BatteryConfig, schedule: BatterySchedule) -> None:
 
 
 def test_charges_cheap_and_discharges_expensive(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     prices = _daily_prices(3)
     schedule = optimise_schedule(battery, prices, settings)
@@ -57,7 +60,7 @@ def test_charges_cheap_and_discharges_expensive(
 
 
 def test_never_charges_and_discharges_in_same_hour(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     # Floor-price hours make wasting energy through losses profitable
     # if charging and discharging could happen at once.
@@ -70,7 +73,7 @@ def test_never_charges_and_discharges_in_same_hour(
 
 
 def test_flat_prices_mean_no_cycling(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     schedule = optimise_schedule(battery, np.full(48, 80.0), settings)
     assert schedule.charge_mw.sum() == pytest.approx(0.0, abs=TOLERANCE)
@@ -78,7 +81,7 @@ def test_flat_prices_mean_no_cycling(
 
 
 def test_profit_matches_prices_and_degradation(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     prices = _daily_prices(2)
     schedule = optimise_schedule(battery, prices, settings)
@@ -99,7 +102,7 @@ def test_profit_matches_prices_and_degradation(
 
 
 def test_schedule_is_unique_with_tied_prices(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     # Many exactly equal prices: without tie-breaking the battery would
     # be indifferent between these hours.
@@ -119,7 +122,7 @@ def test_schedule_is_unique_with_tied_prices(
 
 
 def test_end_state_of_charge_at_least_start(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     # Prices fall over the period, so emptying the battery at the start
     # would pay if it did not have to be refilled.
@@ -129,7 +132,7 @@ def test_end_state_of_charge_at_least_start(
 
 
 def test_no_degradation_term_still_solves(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     linear_only = dataclasses.replace(
         battery, quadratic_degradation_factor=0.0
@@ -139,7 +142,7 @@ def test_no_degradation_term_still_solves(
 
 
 def test_schedule_never_negative_over_many_price_paths(
-    battery: BatteryConfig, settings: BatteryOptimiserConfig
+    battery: Battery, settings: BatteryOptimiserConfig
 ) -> None:
     # Solver tolerances can produce values like -1e-12; the schedule
     # must still be non-negative so it can be submitted as offers.

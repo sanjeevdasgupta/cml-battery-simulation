@@ -20,6 +20,10 @@ import yaml
 
 from batsim.calibration.supply_curve import CURVE_FORMS
 
+COMPETITIVE_EQUILIBRIUM = "competitive_equilibrium"
+PRICE_TAKING = "price_taking"
+PLANNING_MODES = (COMPETITIVE_EQUILIBRIUM, PRICE_TAKING)
+
 
 @dataclasses.dataclass(frozen=True)
 class SimulationConfig:
@@ -235,37 +239,42 @@ class RenewableConfig:
 
 
 @dataclasses.dataclass(frozen=True)
-class BatteryConfig:
-    """Physical and cost parameters of one battery.
+class BatteryFleetConfig:
+    """Which batteries are simulated and their shared parameters.
+
+    The fleet is the region's batteries that dispatched in
+    ``fleet_month``, grouped by storage duration (energy over power)
+    into one aggregate battery per group.
 
     Attributes
     ----------
-    name : str
-        Identifier of the battery.
-    power_mw : float
-        Maximum charging and discharging power, MW.
-    energy_mwh : float
-        Energy capacity, MWh.
+    fleet_month : str
+        Month (``YYYY-MM``) whose operating batteries form the fleet.
+    duration_bounds_hours : tuple of float
+        Storage durations, h, that separate the groups, in increasing
+        order.
+    fleet_scale : float
+        Factor applied to the power and energy of every group.
     round_trip_efficiency : float
         Share of charged energy that can be discharged, between 0
         and 1.
     soc_min_share, soc_max_share : float
         Lower and upper limits of the state of charge, as shares of
-        ``energy_mwh``.
+        energy capacity.
     initial_soc_share : float
         State of charge at the start of each optimisation period, as a
-        share of ``energy_mwh``. The battery must end the period at
+        share of energy capacity. Each battery must end the period at
         least this full.
     degradation_cost_aud_per_mwh : float
         Linear degradation cost per MWh discharged, AUD/MWh.
     quadratic_degradation_factor : float
         Size of the quadratic degradation term relative to the linear
-        one (dimensionless, see ``quadratic_degradation_aud_per_mw2h``).
+        one (dimensionless).
     """
 
-    name: str
-    power_mw: float
-    energy_mwh: float
+    fleet_month: str
+    duration_bounds_hours: tuple[float, ...]
+    fleet_scale: float
     round_trip_efficiency: float
     soc_min_share: float
     soc_max_share: float
@@ -273,34 +282,18 @@ class BatteryConfig:
     degradation_cost_aud_per_mwh: float
     quadratic_degradation_factor: float
 
-    @property
-    def one_way_efficiency(self) -> float:
-        """Efficiency of charging, and of discharging, each (0 to 1)."""
-        return float(self.round_trip_efficiency**0.5)
-
-    @property
-    def quadratic_degradation_aud_per_mw2h(self) -> float:
-        """Coefficient ``q`` of the degradation term ``0.5 * q * d**2``.
-
-        ``d`` is the discharge in MW over one hour. The term makes the
-        battery's optimisation problem strictly convex, so that its
-        optimal schedule is unique. At full discharge power the term
-        equals ``quadratic_degradation_factor / 2`` times the linear
-        degradation cost. Unit: AUD per MW squared per hour.
-        """
-        return (
-            self.quadratic_degradation_factor
-            * self.degradation_cost_aud_per_mwh
-            / self.power_mw
-        )
-
 
 @dataclasses.dataclass(frozen=True)
 class BatteryOptimiserConfig:
-    """Settings of the battery's optimisation problem.
+    """Settings of the batteries' planning problem.
 
     Attributes
     ----------
+    planning : str
+        ``"competitive_equilibrium"``: batteries take prices as given,
+        but prices reflect the batteries' combined operation.
+        ``"price_taking"``: each battery plans against the prices the
+        market would clear at without any battery.
     degradation_segments : int
         Number of straight segments approximating the quadratic
         degradation term.
@@ -309,10 +302,11 @@ class BatteryOptimiserConfig:
         hour index, that selects one schedule among equally
         profitable ones, AUD/MWh.
     mip_relative_gap : float
-        Relative optimality gap at which the solver may stop; 0
-        requires a proven optimum.
+        Relative optimality gap at which the price-taking solver may
+        stop; 0 requires a proven optimum.
     """
 
+    planning: str
     degradation_segments: int
     tie_break_aud_per_mwh: float
     mip_relative_gap: float
@@ -349,6 +343,34 @@ class EstimatorsConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class CyclingCalibrationConfig:
+    """How the batteries' cost of cycling is fitted to observed cycling.
+
+    Attributes
+    ----------
+    observed_start, observed_end : str
+        Period (ISO dates, end exclusive) over which the real fleet's
+        cycling is measured.
+    n_periods : int
+        Number of simulated periods averaged for each trial cost.
+    seed : int
+        Seed of the simulated periods.
+    tolerance_cycles_per_day : float
+        The search stops once simulated and observed cycles per day
+        differ by less than this.
+    max_degradation_cost_aud_per_mwh : float
+        Upper end of the cost searched, AUD/MWh.
+    """
+
+    observed_start: str
+    observed_end: str
+    n_periods: int
+    seed: int
+    tolerance_cycles_per_day: float
+    max_degradation_cost_aud_per_mwh: float
+
+
+@dataclasses.dataclass(frozen=True)
 class MonteCarloConfig:
     """Replication settings.
 
@@ -382,8 +404,10 @@ class SimConfig:
         Calibration of the link to the neighbouring region.
     renewables : RenewableConfig
         Wind and solar offer behaviour.
-    batteries : tuple of BatteryConfig
-        Battery fleet.
+    battery_fleet : BatteryFleetConfig
+        Battery fleet and its shared parameters.
+    cycling_calibration : CyclingCalibrationConfig
+        Fitting the cost of cycling to observed cycling.
     battery_optimiser : BatteryOptimiserConfig
         Settings of the battery's optimisation problem.
     estimators : EstimatorsConfig
@@ -398,7 +422,8 @@ class SimConfig:
     thermal_supply: ThermalSupplyConfig
     interconnector: InterconnectorConfig
     renewables: RenewableConfig
-    batteries: tuple[BatteryConfig, ...]
+    battery_fleet: BatteryFleetConfig
+    cycling_calibration: CyclingCalibrationConfig
     battery_optimiser: BatteryOptimiserConfig
     estimators: EstimatorsConfig
     monte_carlo: MonteCarloConfig
@@ -445,28 +470,25 @@ class SimConfig:
             self.interconnector.limit_scale >= 0,
             "interconnector.limit_scale must be non-negative",
         )
-        for battery in self.batteries:
-            _require(battery.power_mw > 0, f"{battery.name}: power <= 0")
-            _require(battery.energy_mwh > 0, f"{battery.name}: energy <= 0")
-            _require(
-                0.0 < battery.round_trip_efficiency <= 1.0,
-                f"{battery.name}: efficiency must be in (0, 1]",
-            )
-            _require(
-                0.0 <= battery.soc_min_share < battery.soc_max_share <= 1.0,
-                f"{battery.name}: need 0 <= soc_min < soc_max <= 1",
-            )
-            _require(
-                battery.soc_min_share
-                <= battery.initial_soc_share
-                <= battery.soc_max_share,
-                f"{battery.name}: initial state of charge outside limits",
-            )
-            _require(
-                battery.quadratic_degradation_factor >= 0,
-                f"{battery.name}: quadratic factor < 0",
-            )
+        self._check_battery_fleet()
+        cycling = self.cycling_calibration
+        _require(
+            _is_iso_date(cycling.observed_start)
+            and _is_iso_date(cycling.observed_end)
+            and cycling.observed_start < cycling.observed_end,
+            "cycling_calibration needs ISO dates, start before end",
+        )
+        _require(cycling.n_periods >= 1, "n_periods must be at least 1")
+        _require(
+            cycling.tolerance_cycles_per_day > 0
+            and cycling.max_degradation_cost_aud_per_mwh > 0,
+            "cycling tolerance and maximum cost must be positive",
+        )
         optimiser = self.battery_optimiser
+        _require(
+            optimiser.planning in PLANNING_MODES,
+            f"battery_optimiser.planning must be one of {PLANNING_MODES}",
+        )
         _require(
             optimiser.degradation_segments >= 1,
             "degradation_segments must be at least 1",
@@ -511,6 +533,50 @@ class SimConfig:
                 start <= datetime.date.fromisoformat(f"{month}-01") < end,
                 f"offer month {month} lies outside the data period",
             )
+
+    def _check_battery_fleet(self) -> None:
+        """Reject an impossible battery fleet."""
+        fleet = self.battery_fleet
+        _require(
+            _is_iso_date(f"{fleet.fleet_month}-01"),
+            "battery_fleet.fleet_month must be in YYYY-MM format",
+        )
+        month = datetime.date.fromisoformat(f"{fleet.fleet_month}-01")
+        _require(
+            datetime.date.fromisoformat(self.data.period_start)
+            <= month
+            < datetime.date.fromisoformat(self.data.period_end),
+            "battery_fleet.fleet_month lies outside the data period",
+        )
+        bounds = fleet.duration_bounds_hours
+        _require(
+            all(bound > 0 for bound in bounds)
+            and all(a < b for a, b in zip(bounds, bounds[1:], strict=False)),
+            "duration_bounds_hours must be positive and increasing",
+        )
+        _require(fleet.fleet_scale > 0, "fleet_scale must be positive")
+        _require(
+            0.0 < fleet.round_trip_efficiency <= 1.0,
+            "round_trip_efficiency must be in (0, 1]",
+        )
+        _require(
+            0.0 <= fleet.soc_min_share < fleet.soc_max_share <= 1.0,
+            "need 0 <= soc_min_share < soc_max_share <= 1",
+        )
+        _require(
+            fleet.soc_min_share
+            <= fleet.initial_soc_share
+            <= fleet.soc_max_share,
+            "initial_soc_share outside the state of charge limits",
+        )
+        _require(
+            fleet.degradation_cost_aud_per_mwh >= 0,
+            "degradation_cost_aud_per_mwh must be non-negative",
+        )
+        _require(
+            fleet.quadratic_degradation_factor >= 0,
+            "quadratic_degradation_factor must be non-negative",
+        )
 
     def _check_thermal_supply(self) -> None:
         """Reject an impossible thermal supply calibration."""

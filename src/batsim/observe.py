@@ -124,8 +124,7 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
     result : SimResult
         Outcome of a simulation run.
     config : SimConfig
-        Configuration of the run, for the price floor and installed
-        battery capacity.
+        Configuration of the run, for the price floor.
 
     Returns
     -------
@@ -133,8 +132,8 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
         Read-only copies of the observable data.
     """
     inputs = result.inputs
+    batteries = result.battery_plan.batteries
     names = result.battery_plan.names
-    batteries = {battery.name: battery for battery in config.batteries}
     return AnalystData(
         timestamps=_frozen(inputs.timestamps),
         price_aud_per_mwh=_frozen(result.price_aud_per_mwh),
@@ -154,10 +153,10 @@ def observe(result: SimResult, config: SimConfig) -> AnalystData:
         must_run_mw=result.must_run_mw,
         battery_names=names,
         battery_power_mw=_frozen(
-            np.array([batteries[name].power_mw for name in names])
+            np.array([battery.power_mw for battery in batteries])
         ),
         battery_energy_mwh=_frozen(
-            np.array([batteries[name].energy_mwh for name in names])
+            np.array([battery.energy_mwh for battery in batteries])
         ),
         battery_charge_mw=_frozen(result.battery_charge_mw),
         battery_discharge_mw=_frozen(result.battery_discharge_mw),

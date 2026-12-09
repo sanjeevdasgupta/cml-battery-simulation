@@ -39,7 +39,7 @@ the tests and the study run without downloading anything:
 | File | Contents |
 | --- | --- |
 | `hourly_inputs.csv` | Hourly demand, interchange, wind and solar availability and dispatch, thermal and battery dispatch, and prices for South Australia, with the Victorian price |
-| `units.csv` | Each South Australian unit, its category (wind, solar, battery, thermal, other) and how it was classified |
+| `units.csv` | Each South Australian unit: its category (wind, solar, battery, thermal, other) and how it was classified, its maximum output and storage capacity, and its first and last dispatch in the data period |
 | `coverage.csv` | Per month, the hours expected, the hours with all 12 five-minute intervals, and the share of hours missing for each series |
 
 Only complete hours are kept in `hourly_inputs.csv`. AEMO's unit-level
