@@ -6,7 +6,11 @@ long-run effects from the matching counterfactual runs, and applies
 every estimator to the observable data only: the factual run's, or,
 for the switchback benchmark, a switchback run's. All runs share the
 replication's inputs and random numbers.
-Each estimate is compared with both true effects.
+Each estimate is compared with both true effects. For the switchback
+benchmark, the part of its estimate caused by the fleet's operation
+carrying over between blocks, or anticipating the next block, is also
+recorded: the same contrast computed on outcomes taken from the
+always-on and always-off runs has no such interference.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import dataclasses
 import logging
 from collections.abc import Sequence
 
+import numpy as np
 import pandas as pd
 
 from batsim.calibration.market import CalibratedMarket
@@ -66,7 +71,10 @@ RESULT_COLUMNS = (
     "ci_high",
     "runtime_s",
     "extrapolated_share",
+    "interference_bias",
 )
+"""Columns of the replication results. ``interference_bias`` is only
+defined for the switchback benchmark and not a number otherwise."""
 
 
 def build_estimators(config: SimConfig) -> list[Estimator]:
@@ -124,6 +132,37 @@ def build_estimators(config: SimConfig) -> list[Estimator]:
             settings.confidence_level,
         ),
     ]
+
+
+def select_estimators(
+    estimators: Sequence[Estimator], estimator_ids: Sequence[str]
+) -> list[Estimator]:
+    """Keep the estimators with the given identifiers.
+
+    Parameters
+    ----------
+    estimators : sequence of Estimator
+        Available estimators.
+    estimator_ids : sequence of str
+        Identifiers of the estimators to keep.
+
+    Returns
+    -------
+    list of Estimator
+        The selected estimators, in their original order.
+
+    Raises
+    ------
+    ValueError
+        If an identifier matches no estimator.
+    """
+    known = {estimator.estimator_id for estimator in estimators}
+    unknown = sorted(set(estimator_ids) - known)
+    if unknown:
+        raise ValueError(
+            f"unknown estimators {unknown}; choose from {sorted(known)}"
+        )
+    return [e for e in estimators if e.estimator_id in estimator_ids]
 
 
 def true_effect(
@@ -191,10 +230,13 @@ def run_replication(
         LONG_RUN: long_run_counterfactual(factual, config, market),
     }
     data = observe(factual, config)
-    switchback_data = (
-        observe(run_switchback(config, market, days, seed), config)
+    switchback = (
+        run_switchback(config, market, days, seed)
         if any(_uses_switchback(estimator) for estimator in estimators)
         else None
+    )
+    switchback_data = (
+        observe(switchback, config) if switchback is not None else None
     )
     rows: list[dict[str, object]] = []
     for outcome in OUTCOMES:
@@ -209,6 +251,18 @@ def run_replication(
                 else data
             )
             result = estimator.estimate(observed, outcome)
+            interference = {
+                horizon: (
+                    result.estimate
+                    - _interference_free_estimate(
+                        estimator, switchback, factual, counterfactual, outcome
+                    )
+                    if isinstance(estimator, SwitchbackEstimator)
+                    and switchback is not None
+                    else float("nan")
+                )
+                for horizon, counterfactual in counterfactuals.items()
+            }
             rows.extend(
                 {
                     "replication": replication,
@@ -223,10 +277,58 @@ def run_replication(
                     "ci_high": result.ci_high,
                     "runtime_s": result.runtime_s,
                     "extrapolated_share": result.extrapolated_share,
+                    "interference_bias": interference[horizon],
                 }
                 for horizon, truth in truths.items()
             )
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
+
+
+def _interference_free_estimate(
+    estimator: SwitchbackEstimator,
+    switchback: SimResult,
+    factual: SimResult,
+    counterfactual: SimResult,
+    outcome: str,
+) -> float:
+    """Return the switchback contrast without interference between blocks.
+
+    Takes each hour's outcome from the always-on run in blocks with the
+    fleet on and from the counterfactual run in blocks with it off, so
+    that no block is affected by the assignment of another.
+
+    Parameters
+    ----------
+    estimator : SwitchbackEstimator
+        Switchback estimator whose contrast is computed.
+    switchback : SimResult
+        Switchback run, providing the assignment.
+    factual, counterfactual : SimResult
+        Runs with the fleet always on and always off.
+    outcome : str
+        Outcome identifier from ``batsim.outcomes``.
+
+    Returns
+    -------
+    float
+        Difference in block means of the combined series.
+    """
+    on = np.asarray(switchback.fleet_available, dtype=bool)
+    combined = np.where(
+        on,
+        hourly_outcome(
+            outcome, factual.price_aud_per_mwh, factual.curtailment_mw
+        ),
+        hourly_outcome(
+            outcome,
+            counterfactual.price_aud_per_mwh,
+            counterfactual.curtailment_mw,
+        ),
+    )
+    effect, _ = estimator.block_contrast(
+        combined, on, outcome_hours(outcome, factual.inputs.timestamps)
+    )
+    return effect
 
 
 def _uses_switchback(estimator: Estimator) -> bool:
@@ -235,7 +337,10 @@ def _uses_switchback(estimator: Estimator) -> bool:
 
 
 def run_monte_carlo(
-    config: SimConfig, market: CalibratedMarket, days: InputDays
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    estimator_ids: Sequence[str] | None = None,
 ) -> pd.DataFrame:
     """Run all configured replications.
 
@@ -248,6 +353,8 @@ def run_monte_carlo(
         Calibrated market components.
     days : InputDays
         Historical days the inputs are drawn from.
+    estimator_ids : sequence of str, optional
+        Identifiers of the estimators to apply; all of them by default.
 
     Returns
     -------
@@ -255,6 +362,8 @@ def run_monte_carlo(
         One row per replication, outcome and estimator.
     """
     estimators = build_estimators(config)
+    if estimator_ids is not None:
+        estimators = select_estimators(estimators, estimator_ids)
     n_replications = config.monte_carlo.n_replications
     frames = []
     for replication in range(n_replications):
@@ -263,6 +372,55 @@ def run_monte_carlo(
             run_replication(config, market, days, replication, estimators)
         )
     return pd.concat(frames, ignore_index=True)
+
+
+def replace_estimators(
+    existing: pd.DataFrame, update: pd.DataFrame
+) -> pd.DataFrame:
+    """Replace the rows of some estimators in earlier results.
+
+    Parameters
+    ----------
+    existing : pandas.DataFrame
+        Earlier output of ``run_monte_carlo``; columns added since are
+        filled with not a number.
+    update : pandas.DataFrame
+        New output of ``run_monte_carlo`` for some of the estimators,
+        from the same replications.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``existing`` with every row of the estimators in ``update``
+        replaced by its new rows, in the columns ``RESULT_COLUMNS``.
+
+    Raises
+    ------
+    ValueError
+        If the two tables do not cover the same replications and seeds.
+    """
+    seeds = ["replication", "seed"]
+    if (
+        not existing[seeds]
+        .drop_duplicates()
+        .sort_values(seeds)
+        .reset_index(drop=True)
+        .equals(
+            update[seeds]
+            .drop_duplicates()
+            .sort_values(seeds)
+            .reset_index(drop=True)
+        )
+    ):
+        raise ValueError("the results come from different replications")
+    kept = existing[~existing["estimator"].isin(update["estimator"])]
+    combined = pd.concat(
+        [kept.reindex(columns=list(RESULT_COLUMNS)), update],
+        ignore_index=True,
+    )
+    return combined.sort_values("replication", kind="stable").reset_index(
+        drop=True
+    )
 
 
 BATTERY_EFFECT_COLUMNS = (

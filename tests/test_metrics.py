@@ -24,6 +24,7 @@ def _results(
             "ci_high": estimate_array + half_width,
             "runtime_s": 0.1,
             "extrapolated_share": float("nan"),
+            "interference_bias": float("nan"),
         }
     )
 

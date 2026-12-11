@@ -134,7 +134,22 @@ configuration: every replication's true effect and estimates, a
 summary of each estimator's bias, error and coverage, and the run's
 metadata: hashes of the configuration and the hourly data, the seed,
 the package version, and the calibrated market components, such as
-the thermal offer stack.
+the thermal offer stack. For the switchback benchmark, the column
+`interference_bias` records how much of its estimate comes from the
+batteries' operation carrying over between blocks or anticipating the
+next block.
+
+To rerun only some estimators and replace their rows in earlier
+results, keeping the other estimators' rows:
+
+```bash
+uv run python scripts/run_montecarlo.py --scenario S2 \
+    --estimators switchback \
+    --update results/2026-12-09_base_S2_replications.csv
+```
+
+This rewrites that replications file and its summary, and adds the
+update to its metadata.
 
 ## Layout
 

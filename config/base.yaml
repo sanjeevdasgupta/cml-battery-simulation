@@ -312,12 +312,14 @@ estimators:
     seed: 20261209
   switchback:
     # Estimator E0: a separate run in which the whole fleet is switched
-    # on or off in random blocks; the first hours of each block are
-    # left out because the state of charge carries the previous
-    # block's operation over (Bojinov, Simchi-Levi and Zhao, 2023,
-    # Management Science 69(7), 3759-3777).
+    # on or off in random blocks (Bojinov, Simchi-Levi and Zhao, 2023,
+    # Management Science 69(7), 3759-3777). Blocks start at midnight,
+    # so a burn-in would leave the same hours of every day out and
+    # change the effect being estimated; none is used. What carryover
+    # and anticipation between blocks add to the estimate is recorded
+    # as interference_bias in the results.
     block_hours: 24
-    burn_in_hours: 6
+    burn_in_hours: 0
     on_probability: 0.5
   confidence_level: 0.95
 
