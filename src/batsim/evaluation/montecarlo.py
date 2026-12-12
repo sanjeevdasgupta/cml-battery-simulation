@@ -42,8 +42,6 @@ from batsim.config import SimConfig
 from batsim.counterfactuals import (
     long_run_counterfactual,
     short_run_counterfactual,
-    without_battery_adapted,
-    without_battery_fixed,
 )
 from batsim.estimators.base import Estimator
 from batsim.estimators.bid_based import BidBasedCounterfactual
@@ -62,7 +60,7 @@ from batsim.estimators.supply_stack import (
 from batsim.estimators.switchback import SwitchbackEstimator
 from batsim.inputs.days import InputDays
 from batsim.observe import market_path, observe
-from batsim.outcomes import OUTCOMES, outcome_effects
+from batsim.outcomes import outcome_effects
 from batsim.seeds import SeedBundle, replication_seed
 from batsim.simulate import SimResult, run_simulation
 from batsim.switchback import run_switchback
@@ -407,99 +405,4 @@ def replace_estimators(
     )
     return combined.sort_values("replication", kind="stable").reset_index(
         drop=True
-    )
-
-
-BATTERY_EFFECT_COLUMNS = (
-    "replication",
-    "seed",
-    "outcome",
-    "battery",
-    "direct_effect",
-    "total_effect",
-    "spillover",
-    "fleet_short_run_effect",
-)
-
-
-def battery_effects(
-    config: SimConfig,
-    market: CalibratedMarket,
-    days: InputDays,
-    replication: int,
-) -> pd.DataFrame:
-    """Return each battery's true direct, total and spillover effects.
-
-    Parameters
-    ----------
-    config : SimConfig
-        Simulation configuration.
-    market : CalibratedMarket
-        Calibrated market components.
-    days : InputDays
-        Historical days the inputs are drawn from.
-    replication : int
-        Replication index, starting at 0.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per outcome and battery, with the columns in
-        ``BATTERY_EFFECT_COLUMNS``. ``fleet_short_run_effect`` repeats
-        the whole fleet's short-run effect, for comparison with the
-        sum of the direct effects.
-    """
-    seed = replication_seed(config.monte_carlo.base_seed, replication)
-    factual = run_simulation(config, market, days, SeedBundle.from_seed(seed))
-    fleet = short_run_counterfactual(factual, config)
-    fleet_effects = true_effects(factual, fleet)
-    rows = []
-    for battery in factual.battery_plan.names:
-        fixed = without_battery_fixed(factual, config, battery)
-        adapted = without_battery_adapted(config, market, days, seed, battery)
-        direct_effects = true_effects(factual, fixed)
-        total_effects = true_effects(factual, adapted)
-        for outcome in OUTCOMES:
-            direct = direct_effects[outcome]
-            total = total_effects[outcome]
-            rows.append(
-                {
-                    "replication": replication,
-                    "seed": seed,
-                    "outcome": outcome,
-                    "battery": battery,
-                    "direct_effect": direct,
-                    "total_effect": total,
-                    "spillover": total - direct,
-                    "fleet_short_run_effect": fleet_effects[outcome],
-                }
-            )
-    return pd.DataFrame(rows, columns=list(BATTERY_EFFECT_COLUMNS))
-
-
-def run_battery_effects(
-    config: SimConfig, market: CalibratedMarket, days: InputDays
-) -> pd.DataFrame:
-    """Return the per-battery effects of all configured replications.
-
-    Parameters
-    ----------
-    config : SimConfig
-        Simulation configuration.
-    market : CalibratedMarket
-        Calibrated market components.
-    days : InputDays
-        Historical days the inputs are drawn from.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per replication, outcome and battery.
-    """
-    return pd.concat(
-        [
-            battery_effects(config, market, days, replication)
-            for replication in range(config.monte_carlo.n_replications)
-        ],
-        ignore_index=True,
     )

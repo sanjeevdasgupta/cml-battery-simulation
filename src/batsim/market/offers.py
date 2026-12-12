@@ -10,7 +10,7 @@ market 2025, Chapter 2: National Electricity Market, Box 2.1).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 
@@ -427,6 +427,38 @@ def _withdrawn(quantities: FloatArray, amount_mw: float) -> FloatArray:
         quantities - (amount_mw - before), 0.0, quantities
     )
     return np.where(before >= amount_mw, quantities, kept)
+
+
+def with_owners_scaled(
+    steps: PriceSteps, factors: Mapping[str, float]
+) -> PriceSteps:
+    """Return the steps with some owners' quantities multiplied.
+
+    Parameters
+    ----------
+    steps : PriceSteps
+        Offers or bids.
+    factors : mapping of str to float
+        Non-negative factor for each owner whose steps change; zero
+        removes the owner's steps. Other owners' steps are kept.
+
+    Returns
+    -------
+    PriceSteps
+        The changed steps.
+    """
+    if any(factor < 0 for factor in factors.values()):
+        raise ValueError("factors must be non-negative")
+    multiplier = np.array(
+        [factors.get(str(owner), 1.0) for owner in steps.owners],
+        dtype=np.float64,
+    )
+    keep = multiplier > 0
+    return PriceSteps(
+        steps.prices_aud_per_mwh[keep],
+        steps.quantities_mw[keep] * multiplier[keep],
+        steps.owners[keep],
+    )
 
 
 def without_owners(steps: PriceSteps, owners: Sequence[str]) -> PriceSteps:

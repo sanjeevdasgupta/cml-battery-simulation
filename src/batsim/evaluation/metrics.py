@@ -10,6 +10,8 @@ computed from the replication-specific errors, estimate minus truth.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import pandas as pd
 
@@ -17,37 +19,40 @@ COVERAGE_TOLERANCE = 1e-9
 """Numerical slack when checking whether an interval contains the truth."""
 
 
-def summarise(results: pd.DataFrame) -> pd.DataFrame:
-    """Summarise estimator performance per outcome, horizon and estimator.
+DEFAULT_GROUPS = ("outcome", "horizon", "estimator")
+"""Columns the main study's results are summarised by."""
+
+
+def summarise(
+    results: pd.DataFrame, by: Sequence[str] = DEFAULT_GROUPS
+) -> pd.DataFrame:
+    """Summarise estimator performance for each group of results.
 
     Parameters
     ----------
     results : pandas.DataFrame
-        Output of ``run_monte_carlo``: one row per replication,
-        outcome, horizon of the true effect and estimator.
+        One row per replication and estimate, with the columns
+        ``true_effect``, ``estimate``, ``ci_low``, ``ci_high`` and
+        ``runtime_s``, and optionally ``extrapolated_share`` and
+        ``carryover_bias``.
+    by : sequence of str
+        Columns that define a group, by default outcome, horizon of
+        the true effect and estimator.
 
     Returns
     -------
     pandas.DataFrame
-        One row per outcome, horizon and estimator with the columns
+        One row per group with the ``by`` columns and
         ``n_replications``, ``mean_true_effect``, ``mean_estimate``,
         ``bias``, ``bias_mcse``, ``relative_bias``, ``error_sd``,
         ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``,
         ``mean_runtime_s``, ``mean_extrapolated_share`` and
-        ``mean_carryover_bias``.
+        ``mean_carryover_bias`` (not a number where the column is
+        absent).
     """
     rows = []
-    for (outcome, horizon, estimator), group in results.groupby(
-        ["outcome", "horizon", "estimator"], sort=False
-    ):
-        rows.append(
-            {
-                "outcome": outcome,
-                "horizon": horizon,
-                "estimator": estimator,
-                **_measures(group),
-            }
-        )
+    for keys, group in results.groupby(list(by), sort=False):
+        rows.append({**dict(zip(by, keys, strict=True)), **_measures(group)})
     return pd.DataFrame(rows)
 
 
@@ -79,10 +84,13 @@ def _measures(group: pd.DataFrame) -> dict[str, float]:
             (group["ci_high"] - group["ci_low"]).to_numpy().mean()
         ),
         "mean_runtime_s": float(group["runtime_s"].to_numpy().mean()),
-        "mean_extrapolated_share": float(
-            group["extrapolated_share"].to_numpy().mean()
-        ),
-        "mean_carryover_bias": float(
-            group["carryover_bias"].to_numpy().mean()
-        ),
+        "mean_extrapolated_share": _optional_mean(group, "extrapolated_share"),
+        "mean_carryover_bias": _optional_mean(group, "carryover_bias"),
     }
+
+
+def _optional_mean(group: pd.DataFrame, column: str) -> float:
+    """Mean of a column, or not a number if the results lack it."""
+    if column not in group:
+        return float("nan")
+    return float(group[column].to_numpy().mean())

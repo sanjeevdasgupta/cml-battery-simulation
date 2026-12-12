@@ -350,6 +350,26 @@ def test_supply_stack_runs_on_simulated_data(
     _assert_valid(SupplyStack(FAST_STACK, 0.95, shifter).estimate(data))
 
 
+def test_supply_stack_scales_the_effect_with_battery_output() -> None:
+    # Same linear market as above: halving the battery's output halves
+    # its price effect, and removing it gives the fleet effect.
+    rng = np.random.default_rng(5)
+    n = 24 * 60
+    net = rng.normal(0.0, 100.0, n)
+    demand = rng.uniform(400.0, 1400.0, n)
+    data = dataclasses.replace(
+        _toy_data((demand - net - 100.0) / 2.0, net, demand, demand=demand),
+        thermal_dispatch_mw=demand - net,
+    )
+    estimates = SupplyStack(FAST_STACK, 0.95).estimate_changes(
+        data, {"half": {"battery": 0.5}, "removed": {"battery": 0.0}}
+    )
+    half = _by_outcome(estimates["half"])[MEAN_PRICE].estimate
+    removed = _by_outcome(estimates["removed"])[MEAN_PRICE].estimate
+    assert half == pytest.approx(removed / 2.0, rel=0.05)
+    assert removed == pytest.approx(float(np.mean(-net / 2.0)), abs=0.5)
+
+
 def test_commit_variant_separates_commitment_from_the_curve() -> None:
     # The price depends on spare committed capacity (Butters et al.'s
     # form): 30 + 0.05 * (output - committed). Committed capacity is

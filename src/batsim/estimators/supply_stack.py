@@ -30,6 +30,9 @@ at which the three together supply demand net of battery operation,
 found by bisection between the price floor and cap. The fleet's effect
 on each outcome is its value on the market cleared with the observed
 battery operation minus its value on the market cleared without it.
+Clearing with only some batteries removed, or their output scaled,
+estimates the direct effect of a group or of a proportional change in
+the fleet's operation, from the same learned stack.
 
 Thermal offers also move with commitment: firms that commit more units
 offer more capacity, which moves the curve sideways, so a single
@@ -53,15 +56,18 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import numpy as np
 from scipy import optimize
 
 from batsim.estimators.base import (
+    FLEET_REMOVED,
     EstimateResult,
+    OperationChange,
     bootstrap_std_errors,
     build_results,
+    fleet_removed,
 )
 from batsim.estimators.bootstrap import block_rows
 from batsim.estimators.fitting import (
@@ -166,6 +172,34 @@ class SupplyStack:
             One estimate per outcome, with bootstrap standard error
             and normal confidence interval.
         """
+        change = fleet_removed(data.battery_names)
+        return self.estimate_changes(data, {FLEET_REMOVED: change})[
+            FLEET_REMOVED
+        ]
+
+    def estimate_changes(
+        self, data: AnalystData, changes: Mapping[str, OperationChange]
+    ) -> dict[str, list[EstimateResult]]:
+        """Estimate the effect of changing the batteries' operation.
+
+        The stack is learned once per resample, and every change is
+        cleared on it.
+
+        Parameters
+        ----------
+        data : AnalystData
+            Observed data of one period.
+        changes : mapping of str to OperationChange
+            Named changes: a factor for the operation of each battery.
+
+        Returns
+        -------
+        dict of str to list of EstimateResult
+            For each change, one estimate per outcome of the outcome
+            with the observed operation minus with the changed one,
+            with bootstrap standard error and normal confidence
+            interval.
+        """
         start = time.perf_counter()
         rng = np.random.default_rng(self.settings.seed)
         replicates = [
@@ -174,29 +208,41 @@ class SupplyStack:
                 block_rows(
                     data.n_hours, self.settings.bootstrap_block_days, rng
                 ),
+                changes,
             )
             for _ in range(self.settings.bootstrap_replications)
         ]
-        return build_results(
-            self.estimator_id,
-            self._effects(data, np.arange(data.n_hours)),
-            bootstrap_std_errors(replicates),
-            self.confidence_level,
-            time.perf_counter() - start,
-        )
+        effects = self._effects(data, np.arange(data.n_hours), changes)
+        runtime = time.perf_counter() - start
+        return {
+            name: build_results(
+                self.estimator_id,
+                effects[name],
+                bootstrap_std_errors([r[name] for r in replicates]),
+                self.confidence_level,
+                runtime,
+            )
+            for name in changes
+        }
 
-    def _effects(self, data: AnalystData, rows: IntArray) -> dict[str, float]:
-        """Learn the stack on ``rows`` and return the effects there."""
+    def _effects(
+        self,
+        data: AnalystData,
+        rows: IntArray,
+        changes: Mapping[str, OperationChange],
+    ) -> dict[str, dict[str, float]]:
+        """Learn the stack on ``rows`` and return each change's effects."""
         stack = self._learn(data, rows)
         observed = data.path.take(rows)
         wind = observed.wind_available_mw
         solar = observed.solar_available_mw
-        battery = data.fleet_net_discharge_mw[rows]
+        battery = (data.battery_discharge_mw - data.battery_charge_mw)[rows]
         demand = data.demand_mw[rows]
         neighbour = data.neighbour_price_aud_per_mwh[rows]
         import_limit = data.import_limit_mw[rows]
         export_limit = data.export_limit_mw[rows]
         caps = data.price_cap_aud_per_mwh[rows]
+        floor = data.price_floor_aud_per_mwh
 
         def supply(price: FloatArray) -> FloatArray:
             imports = np.clip(
@@ -212,7 +258,11 @@ class SupplyStack:
             )
             return offered
 
-        def cleared(price: FloatArray) -> MarketPath:
+        def cleared(factors: FloatArray) -> MarketPath:
+            """Market cleared with each battery's output scaled."""
+            price = _clearing_price(
+                supply, demand - battery @ factors, floor, caps
+            )
             return dataclasses.replace(
                 observed,
                 price_aud_per_mwh=price,
@@ -220,11 +270,16 @@ class SupplyStack:
                 solar_dispatch_mw=solar * stack.solar_share(price),
             )
 
-        floor = data.price_floor_aud_per_mwh
-        return outcome_effects(
-            cleared(_clearing_price(supply, demand - battery, floor, caps)),
-            cleared(_clearing_price(supply, demand, floor, caps)),
-        )
+        with_observed = cleared(np.ones(len(data.battery_names)))
+        return {
+            name: outcome_effects(
+                with_observed,
+                cleared(
+                    np.array([change.get(b, 1.0) for b in data.battery_names])
+                ),
+            )
+            for name, change in changes.items()
+        }
 
     def _learn(self, data: AnalystData, rows: IntArray) -> _Stack:
         """Fit the three supply relations on ``rows``.

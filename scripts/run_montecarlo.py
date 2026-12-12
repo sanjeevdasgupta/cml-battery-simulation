@@ -3,7 +3,7 @@
 Usage::
 
     uv run python scripts/run_montecarlo.py [CONFIG] [--scenario NAME]
-        [--estimators ID ...] [--battery-effects] [--out FOLDER]
+        [--estimators ID ...] [--out FOLDER]
     uv run python scripts/run_montecarlo.py [CONFIG] --scenario NAME
         --estimators ID ... --update REPLICATIONS_CSV
 
@@ -11,12 +11,12 @@ Runs one scenario (default S0, see ``batsim.scenarios``) and writes
 three files to the output folder, named with today's date and the
 scenario: the result of every replication, the performance summary,
 and the run's metadata (configuration and data hashes, seed, package
-version, and the calibrated market components). With
-``--battery-effects`` it also writes each battery's true direct, total
-and spillover effects. ``--estimators`` applies only the named
-estimators. With ``--update``, their rows replace those in an earlier
-replications file of the same scenario; that file and its summary are
-rewritten, and the update is added to its metadata.
+version, and the calibrated market components). ``--estimators``
+applies only the named estimators. With ``--update``, their rows
+replace those in an earlier replications file of the same scenario;
+that file and its summary are rewritten, and the update is added to
+its metadata. Effects of battery groups and of the marginal MW are
+run by ``scripts/run_group_and_marginal.py``.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ from batsim.data.prepare import hourly_inputs_path, read_processed
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import (
     replace_estimators,
-    run_battery_effects,
     run_monte_carlo,
 )
 from batsim.scenarios import SCENARIOS, scenario_config
@@ -77,21 +76,14 @@ def main() -> None:
         help="replace these estimators' rows in an earlier results file",
     )
     parser.add_argument(
-        "--battery-effects",
-        action="store_true",
-        help="also compute each battery's direct and spillover effects",
-    )
-    parser.add_argument(
         "--out",
         default=ROOT / "results",
         type=Path,
         help="output folder (default: results/)",
     )
     args = parser.parse_args()
-    if args.update is not None and (
-        args.estimators is None or args.battery_effects
-    ):
-        parser.error("--update needs --estimators and no --battery-effects")
+    if args.update is not None and args.estimators is None:
+        parser.error("--update needs --estimators")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     config = scenario_config(load_config(args.config), args.scenario)
@@ -111,10 +103,6 @@ def main() -> None:
     )
     results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
-    if args.battery_effects:
-        run_battery_effects(config, market, days).to_csv(
-            args.out / f"{prefix}_battery_effects.csv", index=False
-        )
     data_file = hourly_inputs_path(config.data, ROOT)
     metadata = {
         "config_file": str(args.config),

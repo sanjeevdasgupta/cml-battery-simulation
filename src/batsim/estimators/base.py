@@ -55,6 +55,20 @@ class EstimateResult:
     extrapolated_share: float = float("nan")
 
 
+OperationChange = Mapping[str, float]
+"""Factor applied to the observed operation of each battery named; zero
+removes it, above one scales it up. Batteries not named keep their
+observed operation."""
+
+FLEET_REMOVED = "fleet_removed"
+"""Name of the change that removes every battery: the fleet effect."""
+
+
+def fleet_removed(battery_names: Sequence[str]) -> OperationChange:
+    """Return the change that removes every battery."""
+    return dict.fromkeys(battery_names, 0.0)
+
+
 class Estimator(Protocol):
     """An estimator of the fleet's effect on every outcome."""
 
@@ -62,6 +76,21 @@ class Estimator(Protocol):
 
     def estimate(self, data: AnalystData) -> list[EstimateResult]:
         """Estimate the fleet's effect on each outcome in ``OUTCOMES``."""
+        ...
+
+
+class OperationChangeEstimator(Estimator, Protocol):
+    """An estimator that can also evaluate other changes in operation.
+
+    The effect of a change is each outcome with the observed operation
+    minus with the changed operation, so removing batteries gives
+    their effect as usual.
+    """
+
+    def estimate_changes(
+        self, data: AnalystData, changes: Mapping[str, OperationChange]
+    ) -> dict[str, list[EstimateResult]]:
+        """Estimate the effect of each named change on every outcome."""
         ...
 
 

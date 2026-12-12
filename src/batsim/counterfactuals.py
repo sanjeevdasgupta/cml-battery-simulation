@@ -117,6 +117,44 @@ def long_run_counterfactual(
     )
 
 
+def with_fleet_scaled_fixed(
+    factual: SimResult, config: SimConfig, factor: float
+) -> SimResult:
+    """Clear the factual market again with the fleet's plan scaled.
+
+    Every battery's plan is multiplied by ``factor`` without being
+    re-optimised, and every other participant keeps its factual
+    offers. The difference from the factual run is the direct effect
+    of scaling the fleet's operation.
+
+    Parameters
+    ----------
+    factual : SimResult
+        Factual run.
+    config : SimConfig
+        Simulation configuration (price limits).
+    factor : float
+        Non-negative factor applied to every battery's plan.
+
+    Returns
+    -------
+    SimResult
+        Hourly outcome with the scaled plan.
+    """
+    batteries = factual.battery_plan.names
+    offers = [without_owners(stack, batteries) for stack in factual.offers]
+    bids = [without_owners(stack, batteries) for stack in factual.bids]
+    return clear_period(
+        config,
+        factual.inputs,
+        offers,
+        bids,
+        factual.must_run_mw,
+        factual.battery_plan.scaled(factor),
+        factual.thermal,
+    )
+
+
 def without_battery_fixed(
     factual: SimResult, config: SimConfig, battery: str
 ) -> SimResult:

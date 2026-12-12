@@ -8,11 +8,9 @@ from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import (
-    BATTERY_EFFECT_COLUMNS,
     LONG_RUN,
     RESULT_COLUMNS,
     SHORT_RUN,
-    battery_effects,
     build_estimators,
     replace_estimators,
     run_monte_carlo,
@@ -70,24 +68,6 @@ def test_bid_based_is_exact_with_fixed_offers(
     bid_based = summary[summary["estimator"] == "bid_based"]
     assert np.all(np.abs(bid_based["bias"]) < 1e-9)
     assert np.all(bid_based["coverage"] == 1.0)
-
-
-def test_battery_effects_split_into_direct_and_spillover(
-    small_config: SimConfig, market: CalibratedMarket, days: InputDays
-) -> None:
-    effects = battery_effects(small_config, market, days, replication=0)
-    assert list(effects.columns) == list(BATTERY_EFFECT_COLUMNS)
-    assert set(effects["battery"]) == {b.name for b in market.batteries}
-    assert len(effects) == len(market.batteries) * len(OUTCOMES)
-    np.testing.assert_allclose(
-        effects["spillover"],
-        effects["total_effect"] - effects["direct_effect"],
-    )
-    curtailment = effects[effects["outcome"] == "mean_curtailment"]
-    # Each battery's direct effect lowers curtailment; the others
-    # partly make up for a battery that is removed.
-    assert (curtailment["direct_effect"] <= 1e-9).all()
-    assert (curtailment["spillover"] >= -1e-6).all()
 
 
 def test_carryover_bias_is_recorded_for_the_switchback_only(

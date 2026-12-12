@@ -163,6 +163,24 @@ class BatteryOperation:
             regulation_charge_mw=self.regulation_charge_mw[:, keep],
         )
 
+    def scaled(self, factor: float) -> BatteryOperation:
+        """Return every battery's plan multiplied by ``factor``.
+
+        Capacities are kept: the plan of a proportionally larger (or
+        smaller) fleet that operates exactly like this one.
+        """
+        if factor < 0:
+            raise ValueError("factor must be non-negative")
+        return dataclasses.replace(
+            self,
+            charge_mw=self.charge_mw * factor,
+            discharge_mw=self.discharge_mw * factor,
+            raise_mw=self.raise_mw * factor,
+            lower_mw=self.lower_mw * factor,
+            regulation_discharge_mw=self.regulation_discharge_mw * factor,
+            regulation_charge_mw=self.regulation_charge_mw * factor,
+        )
+
     @classmethod
     def none(cls, n_hours: int) -> BatteryOperation:
         """Return an empty fleet, for runs without batteries."""
