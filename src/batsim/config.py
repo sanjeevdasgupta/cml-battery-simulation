@@ -441,20 +441,26 @@ class BatteryOptimiserConfig:
 
 @dataclasses.dataclass(frozen=True)
 class NaiveRegressionConfig:
-    """Settings of the naive regression estimator.
+    """Settings of the naive regression estimator (E1).
 
     Attributes
     ----------
-    hac_max_lags : int
-        Maximum lag, in hours, of the Newey-West standard errors.
+    bootstrap_replications : int
+        Number of moving-block bootstrap resamples.
+    bootstrap_block_days : int
+        Length of the resampled blocks of days.
+    seed : int
+        Seed of the bootstrap.
     """
 
-    hac_max_lags: int
+    bootstrap_replications: int
+    bootstrap_block_days: int
+    seed: int
 
 
 @dataclasses.dataclass(frozen=True)
 class MLCounterfactualConfig:
-    """Settings of the machine-learning counterfactual estimators.
+    """Settings of the load-based machine-learning estimators (E2a, E2b).
 
     Attributes
     ----------
@@ -489,7 +495,7 @@ class MLCounterfactualConfig:
 
 @dataclasses.dataclass(frozen=True)
 class SupplyStackConfig:
-    """Settings of the learned supply stack estimator (E2c).
+    """Settings of the learned supply stack estimators (E3a, E3b).
 
     Attributes
     ----------
@@ -511,7 +517,7 @@ class SupplyStackConfig:
 
 @dataclasses.dataclass(frozen=True)
 class SwitchbackConfig:
-    """Design of the switchback experiment (estimator E0).
+    """Design of the switchback experiment (estimator E5).
 
     Attributes
     ----------
@@ -522,11 +528,17 @@ class SwitchbackConfig:
         that the previous block's operation has worn off.
     on_probability : float
         Probability that a block has the fleet on.
+    bootstrap_replications : int
+        Number of resamples of blocks for the standard error.
+    seed : int
+        Seed of the resampling.
     """
 
     block_hours: int
     burn_in_hours: int
     on_probability: float
+    bootstrap_replications: int
+    seed: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -715,9 +727,11 @@ class SimConfig:
         switchback = self.estimators.switchback
         _require(
             0 <= switchback.burn_in_hours < switchback.block_hours
-            and 0 < switchback.on_probability < 1,
-            "switchback needs 0 <= burn_in_hours < block_hours and an "
-            "on_probability strictly between 0 and 1",
+            and 0 < switchback.on_probability < 1
+            and switchback.bootstrap_replications >= 2,
+            "switchback needs 0 <= burn_in_hours < block_hours, an "
+            "on_probability strictly between 0 and 1 and at least two "
+            "bootstrap_replications",
         )
         ml = self.estimators.ml_counterfactual
         _require(
@@ -805,9 +819,11 @@ class SimConfig:
             optimiser.mip_relative_gap >= 0,
             "mip_relative_gap must be non-negative",
         )
+        naive = self.estimators.naive_regression
         _require(
-            self.estimators.naive_regression.hac_max_lags >= 0,
-            "hac_max_lags must be non-negative",
+            naive.bootstrap_replications >= 2
+            and 1 <= naive.bootstrap_block_days <= self.simulation.n_days,
+            "invalid estimators.naive_regression settings",
         )
         _require(
             0.0 < self.estimators.confidence_level < 1.0,

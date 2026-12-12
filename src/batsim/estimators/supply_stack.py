@@ -1,4 +1,4 @@
-"""Learned supply stack (E2c): re-clear the market from learned supply.
+"""Learned supply stack (E3a, E3b): re-clear from learned supply.
 
 Rather than learning the price from total load, the supply of each
 group of participants is learned from public market outcomes, and the
@@ -17,8 +17,8 @@ Three supply relations are learned, each monotone:
   hourly supply shocks carry over to the counterfactual, as Butters et
   al. keep their supply unobservable. Inverting the curve gives the
   thermal output offered at any price in that hour;
-- the share of available wind and solar output dispatched, as a
-  function of price (curtailment);
+- the shares of available wind and of available solar output
+  dispatched, each as a function of price (curtailment);
 - net imports as a function of the gap between the region's price and
   the neighbour's, learned from hours in which the interconnector is
   not at a limit and capped at the published limits.
@@ -28,14 +28,15 @@ input and every segment's slope constrained to be non-negative,
 fitted by bounded least squares. In every hour, the price is the one
 at which the three together supply demand net of battery operation,
 found by bisection between the price floor and cap. The fleet's effect
-is the average difference between the outcome cleared with the
-observed battery operation and without it.
+on each outcome is its value on the market cleared with the observed
+battery operation minus its value on the market cleared without it.
 
 Thermal offers also move with commitment: firms that commit more units
 offer more capacity, which moves the curve sideways, so a single
 learned curve mixes moves along it with shifts of it. Butters et al.
 write the price in terms of spare capacity, capacity minus dispatchable
-output. The commit variant (E2c-commit) lets the price depend on
+output. The plain variant (E3a) leaves this out; the commit variant
+(E3b) lets the price depend on
 thermal output minus a multiple of committed thermal capacity, each
 measured from its average; the multiple is estimated between 0 and 2
 (1 is Butters et al.'s spare-capacity form). Committed capacity is the
@@ -55,9 +56,13 @@ import time
 from collections.abc import Callable
 
 import numpy as np
-from scipy import optimize, stats
+from scipy import optimize
 
-from batsim.estimators.base import EstimateResult
+from batsim.estimators.base import (
+    EstimateResult,
+    bootstrap_std_errors,
+    build_results,
+)
 from batsim.estimators.bootstrap import block_rows
 from batsim.estimators.fitting import (
     bounded_least_squares,
@@ -65,7 +70,7 @@ from batsim.estimators.fitting import (
     spline_knots,
 )
 from batsim.observe import AnalystData
-from batsim.outcomes import hourly_outcome, outcome_hours
+from batsim.outcomes import MarketPath, outcome_effects
 from batsim.types import FloatArray, IntArray
 
 HOURS_PER_DAY = 24
@@ -73,8 +78,8 @@ COMMIT = "commit"
 LIMIT_TOLERANCE_MW = 5.0
 """Flow within this distance of a limit counts as at the limit, MW."""
 MIN_AVAILABLE_MW = 1.0
-"""Hours with less wind and solar available are left out of the
-curtailment fit, MW."""
+"""Hours with less wind (or solar) available are left out of the
+curtailment fit for wind (or solar), MW."""
 BISECTION_STEPS = 60
 MAX_CAPACITY_RESPONSE = 2.0
 """Largest multiple of committed capacity the curve may shift by."""
@@ -113,7 +118,8 @@ class _Stack:
     """Learned supply of thermal, wind and solar, and imports."""
 
     thermal: Callable[[FloatArray], FloatArray]
-    dispatched_share: Callable[[FloatArray], FloatArray]
+    wind_share: Callable[[FloatArray], FloatArray]
+    solar_share: Callable[[FloatArray], FloatArray]
     net_imports: Callable[[FloatArray], FloatArray]
 
 
@@ -128,7 +134,7 @@ class SupplyStack:
         Coverage of the confidence interval, between 0 and 1.
     shifter : str, optional
         ``"commit"`` to shift the thermal curve with committed
-        capacity (E2c-commit); none by default.
+        capacity (E3b); none by default (E3a).
     """
 
     def __init__(
@@ -146,56 +152,45 @@ class SupplyStack:
             "supply_stack" if shifter is None else f"supply_stack_{shifter}"
         )
 
-    def estimate(self, data: AnalystData, outcome: str) -> EstimateResult:
-        """Estimate the fleet's average effect on ``outcome``.
+    def estimate(self, data: AnalystData) -> list[EstimateResult]:
+        """Estimate the fleet's effect on every outcome.
 
         Parameters
         ----------
         data : AnalystData
             Observed data of one period.
-        outcome : str
-            Outcome identifier from ``batsim.outcomes``.
 
         Returns
         -------
-        EstimateResult
-            Estimate, bootstrap standard error and normal confidence
-            interval.
+        list of EstimateResult
+            One estimate per outcome, with bootstrap standard error
+            and normal confidence interval.
         """
         start = time.perf_counter()
-        all_rows = np.arange(data.n_hours)
-        effect = self._effect(data, outcome, all_rows)
         rng = np.random.default_rng(self.settings.seed)
-        resampled = np.array(
-            [
-                self._effect(
-                    data,
-                    outcome,
-                    block_rows(
-                        data.n_hours, self.settings.bootstrap_block_days, rng
-                    ),
-                )
-                for _ in range(self.settings.bootstrap_replications)
-            ]
-        )
-        std_error = float(resampled.std(ddof=1))
-        z = float(stats.norm.ppf(0.5 + self.confidence_level / 2))
-        return EstimateResult(
-            estimator_id=self.estimator_id,
-            outcome=outcome,
-            estimate=effect,
-            std_error=std_error,
-            ci_low=effect - z * std_error,
-            ci_high=effect + z * std_error,
-            runtime_s=time.perf_counter() - start,
+        replicates = [
+            self._effects(
+                data,
+                block_rows(
+                    data.n_hours, self.settings.bootstrap_block_days, rng
+                ),
+            )
+            for _ in range(self.settings.bootstrap_replications)
+        ]
+        return build_results(
+            self.estimator_id,
+            self._effects(data, np.arange(data.n_hours)),
+            bootstrap_std_errors(replicates),
+            self.confidence_level,
+            time.perf_counter() - start,
         )
 
-    def _effect(
-        self, data: AnalystData, outcome: str, rows: IntArray
-    ) -> float:
-        """Learn the stack on ``rows`` and average the effect there."""
+    def _effects(self, data: AnalystData, rows: IntArray) -> dict[str, float]:
+        """Learn the stack on ``rows`` and return the effects there."""
         stack = self._learn(data, rows)
-        available = (data.wind_available_mw + data.solar_available_mw)[rows]
+        observed = data.path.take(rows)
+        wind = observed.wind_available_mw
+        solar = observed.solar_available_mw
         battery = data.fleet_net_discharge_mw[rows]
         demand = data.demand_mw[rows]
         neighbour = data.neighbour_price_aud_per_mwh[rows]
@@ -209,25 +204,27 @@ class SupplyStack:
                 -export_limit,
                 import_limit,
             )
-            renewable = available * stack.dispatched_share(price)
-            offered: FloatArray = stack.thermal(price) + renewable + imports
+            offered: FloatArray = (
+                stack.thermal(price)
+                + wind * stack.wind_share(price)
+                + solar * stack.solar_share(price)
+                + imports
+            )
             return offered
 
+        def cleared(price: FloatArray) -> MarketPath:
+            return dataclasses.replace(
+                observed,
+                price_aud_per_mwh=price,
+                wind_dispatch_mw=wind * stack.wind_share(price),
+                solar_dispatch_mw=solar * stack.solar_share(price),
+            )
+
         floor = data.price_floor_aud_per_mwh
-        with_batteries = _clearing_price(supply, demand - battery, floor, caps)
-        without = _clearing_price(supply, demand, floor, caps)
-        hours = outcome_hours(outcome, data.timestamps)[rows]
-        factual = hourly_outcome(
-            outcome,
-            with_batteries,
-            available * (1 - stack.dispatched_share(with_batteries)),
+        return outcome_effects(
+            cleared(_clearing_price(supply, demand - battery, floor, caps)),
+            cleared(_clearing_price(supply, demand, floor, caps)),
         )
-        counterfactual = hourly_outcome(
-            outcome,
-            without,
-            available * (1 - stack.dispatched_share(without)),
-        )
-        return float((factual - counterfactual)[hours].mean())
 
     def _learn(self, data: AnalystData, rows: IntArray) -> _Stack:
         """Fit the three supply relations on ``rows``.
@@ -273,19 +270,18 @@ class SupplyStack:
             total: FloatArray = np.maximum(along + extra, lowest)
             return total
 
-        available = (data.wind_available_mw + data.solar_available_mw)[rows]
-        dispatched = (data.wind_dispatch_mw + data.solar_dispatch_mw)[rows]
-        some = available > MIN_AVAILABLE_MW
-        share_fit = _MonotoneSpline.fit(
-            price[some],
-            dispatched[some] / available[some],
+        wind_share = _dispatched_share(
+            price,
+            data.wind_available_mw[rows],
+            data.wind_dispatch_mw[rows],
             knots,
-            np.ones((int(some.sum()), 1)),
         )
-
-        def dispatched_share(new_price: FloatArray) -> FloatArray:
-            ones = np.ones((len(new_price), 1))
-            return np.clip(share_fit.predict(new_price, ones), 0.0, 1.0)
+        solar_share = _dispatched_share(
+            price,
+            data.solar_available_mw[rows],
+            data.solar_dispatch_mw[rows],
+            knots,
+        )
 
         flow = (data.import_mw - data.export_mw)[rows]
         free = (flow < data.import_limit_mw[rows] - LIMIT_TOLERANCE_MW) & (
@@ -299,7 +295,32 @@ class SupplyStack:
         def net_imports(new_gap: FloatArray) -> FloatArray:
             return import_fit.predict(new_gap, np.ones((len(new_gap), 1)))
 
-        return _Stack(thermal, dispatched_share, net_imports)
+        return _Stack(thermal, wind_share, solar_share, net_imports)
+
+
+def _dispatched_share(
+    price: FloatArray,
+    available: FloatArray,
+    dispatched: FloatArray,
+    knots: int,
+) -> Callable[[FloatArray], FloatArray]:
+    """Learn the share of available output dispatched at each price.
+
+    Hours with less than ``MIN_AVAILABLE_MW`` available are left out.
+    """
+    some = available > MIN_AVAILABLE_MW
+    fit = _MonotoneSpline.fit(
+        price[some],
+        dispatched[some] / available[some],
+        knots,
+        np.ones((int(some.sum()), 1)),
+    )
+
+    def share(new_price: FloatArray) -> FloatArray:
+        ones = np.ones((len(new_price), 1))
+        return np.clip(fit.predict(new_price, ones), 0.0, 1.0)
+
+    return share
 
 
 def _capacity_response(

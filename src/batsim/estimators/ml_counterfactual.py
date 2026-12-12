@@ -1,42 +1,45 @@
-"""Machine-learning counterfactual: learn the supply curve, remove load.
+"""Load-based machine-learning counterfactual (E2a trees, E2b spline).
 
-The price (or other outcome) is learned as a function of the load the
-other generators must meet,
+The price and the wind and solar curtailment are each learned as a
+function of the load the other generators must meet,
 
     Q_t = demand_t - available wind_t - available solar_t
           + battery charging_t - battery discharging_t,
 
 and of controls X_t (hour of day, the neighbouring region's price and
-the interconnector limits). The fleet's effect is the average
+the interconnector limits). The batteries' change in each hour is the
 difference between the prediction at the observed load and at the
 load without batteries, R_t (demand minus available wind and solar):
 
-    effect = mean_t [ g(Q_t, X_t) - g(R_t, X_t) ].
+    change_t = g(Q_t, X_t) - g(R_t, X_t).
+
+Removing these changes from the observed price and curtailment gives
+the market without batteries, on which every outcome is computed.
 
 Sánchez Canales et al. (2025) estimate supply curves from residual
 load in the same way. Two models of g are available, each constrained
 to move monotonically with load (rising for prices, falling for
 curtailment and negative prices):
 
-- trees: gradient-boosted trees (LightGBM; Ke et al., 2017, NeurIPS
-  30), which predict a constant beyond the range of the data they
-  learn from;
-- spline: an additive model whose load term is piecewise linear, with
+- trees (E2a): gradient-boosted trees (LightGBM; Ke et al., 2017,
+  NeurIPS 30), which predict a constant beyond the range of the data
+  they learn from;
+- spline (E2b): an additive model whose load term is piecewise linear, with
   knots at the deciles of observed load and every segment's slope
   constrained to the economic sign, continuing linearly beyond the
   outermost knots. Hour-of-day effects and the other controls enter
   linearly. Sánchez Canales et al. (2025) also use piecewise-linear
   supply curves. The model is fitted by bounded least squares.
 
-Each model comes in two variants:
-
-- naive: g is fitted directly. Battery load responds to prices and
-  to supply shocks the analyst cannot see, so the fit is biased.
-- control function (Petrin and Train, 2010, Journal of Marketing
-  Research 47(1), 3-13): a first stage predicts Q_t from R_t and the
-  controls; its residual, which carries the part of battery load not
-  explained by weather and demand, enters g as an extra input and is
-  held at its observed value in the prediction without batteries.
+Each model is fitted directly, as in the literature. Battery load
+responds to prices and to supply shocks the analyst cannot see, so
+the fit is biased. A control-function variant is available as a
+robustness check (Petrin and Train, 2010, Journal of Marketing
+Research 47(1), 3-13; not part of the default set): a first stage
+predicts Q_t from R_t and the controls; its residual, which carries
+the part of battery load not explained by weather and demand, enters
+g as an extra input and is held at its observed value in the
+prediction without batteries.
 
 Following Abrell, Kosch and Rausch (2021), who check that the
 counterfactual is "well covered by the observed distribution", each
@@ -57,9 +60,12 @@ from collections.abc import Callable
 
 import lightgbm as lgb
 import numpy as np
-from scipy import stats
 
-from batsim.estimators.base import EstimateResult
+from batsim.estimators.base import (
+    EstimateResult,
+    bootstrap_std_errors,
+    build_results,
+)
 from batsim.estimators.bootstrap import block_rows
 from batsim.estimators.fitting import (
     bounded_least_squares,
@@ -67,12 +73,7 @@ from batsim.estimators.fitting import (
     spline_knots,
 )
 from batsim.observe import AnalystData
-from batsim.outcomes import (
-    EVENING_PEAK_PRICE,
-    MEAN_PRICE,
-    hourly_outcome,
-    outcome_hours,
-)
+from batsim.outcomes import OUTCOMES, outcome_effects, outcome_hours
 from batsim.types import FloatArray, IntArray
 
 HOURS_PER_DAY = 24
@@ -80,6 +81,10 @@ TREES = "trees"
 SPLINE = "spline"
 
 Predictor = Callable[[FloatArray], FloatArray]
+
+COMPONENT_SIGNS = (1, -1, -1)
+"""Direction in which price, wind curtailment and solar curtailment
+move with load."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -150,27 +155,22 @@ class MLCounterfactual:
         suffix = "control_function" if control_function else "counterfactual"
         self.estimator_id = f"{prefix}_{suffix}"
 
-    def estimate(self, data: AnalystData, outcome: str) -> EstimateResult:
-        """Estimate the fleet's average effect on ``outcome``.
+    def estimate(self, data: AnalystData) -> list[EstimateResult]:
+        """Estimate the fleet's effect on every outcome.
 
         Parameters
         ----------
         data : AnalystData
             Observed data of one period.
-        outcome : str
-            Outcome identifier from ``batsim.outcomes``.
 
         Returns
         -------
-        EstimateResult
-            Estimate, bootstrap standard error, normal confidence
-            interval and the share of hours that need extrapolation.
+        list of EstimateResult
+            One estimate per outcome, with bootstrap standard error,
+            normal confidence interval and the share of the outcome's
+            hours that need extrapolation.
         """
         start = time.perf_counter()
-        y = hourly_outcome(
-            outcome, data.price_aud_per_mwh, data.curtailment_mw
-        )
-        hours = outcome_hours(outcome, data.timestamps)
         residual = (
             data.demand_mw - data.wind_available_mw - data.solar_available_mw
         )
@@ -183,62 +183,63 @@ class MLCounterfactual:
                 data.export_limit_mw,
             ]
         )
-        sign = 1 if outcome in (MEAN_PRICE, EVENING_PEAK_PRICE) else -1
-        all_rows = np.arange(data.n_hours)
-        effect = self._effect(
-            y, hours, load, residual, controls, sign, all_rows
-        )
-        rng = np.random.default_rng(self.settings.seed)
-        resampled = np.array(
+        components = np.column_stack(
             [
-                self._effect(
-                    y,
-                    hours,
-                    load,
-                    residual,
-                    controls,
-                    sign,
-                    block_rows(
-                        data.n_hours,
-                        self.settings.bootstrap_block_days,
-                        rng,
-                    ),
-                )
-                for _ in range(self.settings.bootstrap_replications)
+                data.price_aud_per_mwh,
+                data.wind_available_mw - data.wind_dispatch_mw,
+                data.solar_available_mw - data.solar_dispatch_mw,
             ]
         )
-        std_error = float(resampled.std(ddof=1))
-        z = float(stats.norm.ppf(0.5 + self.confidence_level / 2))
-        return EstimateResult(
-            estimator_id=self.estimator_id,
-            outcome=outcome,
-            estimate=effect,
-            std_error=std_error,
-            ci_low=effect - z * std_error,
-            ci_high=effect + z * std_error,
-            runtime_s=time.perf_counter() - start,
-            extrapolated_share=float(
-                (
-                    (residual[hours] < load.min())
-                    | (residual[hours] > load.max())
-                ).mean()
-            ),
+
+        def effects(rows: IntArray) -> dict[str, float]:
+            change = self._changes(components, load, residual, controls, rows)
+            observed = data.path.take(rows)
+            return outcome_effects(
+                observed,
+                observed.without_battery_changes(
+                    change[:, 0], change[:, 1], change[:, 2]
+                ),
+            )
+
+        rng = np.random.default_rng(self.settings.seed)
+        replicates = [
+            effects(
+                block_rows(
+                    data.n_hours, self.settings.bootstrap_block_days, rng
+                )
+            )
+            for _ in range(self.settings.bootstrap_replications)
+        ]
+        outside = (residual < load.min()) | (residual > load.max())
+        return build_results(
+            self.estimator_id,
+            effects(np.arange(data.n_hours)),
+            bootstrap_std_errors(replicates),
+            self.confidence_level,
+            time.perf_counter() - start,
+            extrapolated_share={
+                outcome: float(
+                    outside[outcome_hours(outcome, data.timestamps)].mean()
+                )
+                for outcome in OUTCOMES
+            },
         )
 
-    def _effect(
+    def _changes(
         self,
-        y: FloatArray,
-        hours: np.ndarray,
+        components: FloatArray,
         load: FloatArray,
         residual: FloatArray,
         controls: FloatArray,
-        sign: int,
         rows: IntArray,
-    ) -> float:
-        """Fit on ``rows`` and average the effect over its outcome hours."""
+    ) -> FloatArray:
+        """Fit on ``rows`` and return each component's change there.
+
+        Price rises with load; curtailment falls with it.
+        """
         factual = np.column_stack([load[rows], controls[rows]])
         without = np.column_stack([residual[rows], controls[rows]])
-        constraints = [sign] + [0] * controls.shape[1]
+        extra: list[int] = []
         if self.control_function:
             first_stage = self._fit(
                 without, load[rows], [0] * (controls.shape[1] + 1)
@@ -246,11 +247,14 @@ class MLCounterfactual:
             control = load[rows] - first_stage(without)
             factual = np.column_stack([factual, control])
             without = np.column_stack([without, control])
-            constraints.append(0)
-        predict = self._fit(factual, y[rows], constraints)
-        selected = hours[rows]
-        difference = predict(factual) - predict(without)
-        return float(difference[selected].mean())
+            extra = [0]
+        changes = []
+        for column, sign in enumerate(COMPONENT_SIGNS):
+            constraints = [sign] + [0] * controls.shape[1] + extra
+            predict = self._fit(factual, components[rows, column], constraints)
+            changes.append(predict(factual) - predict(without))
+        change: FloatArray = np.column_stack(changes)
+        return change
 
     def _fit(
         self, features: FloatArray, target: FloatArray, constraints: list[int]

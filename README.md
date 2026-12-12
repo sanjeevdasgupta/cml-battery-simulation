@@ -2,13 +2,33 @@
 
 Simulation study for the Causal Machine Learning course (Hertie School,
 autumn 2026): can causal machine learning methods recover the effect
-of a battery fleet on electricity prices and curtailment?
+of a battery fleet on how well renewables are integrated into an
+electricity market?
 
 Battery dispatch and prices are determined at the same time, so a
 regression of one on the other is biased. This project simulates an
 electricity market calibrated to South Australia, in which the true
 effect of the batteries is known, and compares how well different
 estimators recover it.
+
+**Outcomes** (`batsim/outcomes.py`). Primary: solar and wind capture
+prices (output-weighted average price), curtailment, and renewable
+revenue per MWh of available wind and solar output. Secondary: average price, evening
+peak price and the share of hours with a negative price.
+
+**Estimators** (`batsim/estimators/`), numbered by identification
+strategy:
+
+| | Estimator | Strategy |
+|---|---|---|
+| E1 | Naive regression | Selection on observables |
+| E2a, E2b | Load-based machine learning: trees, spline | Reduced form |
+| E3a, E3b | Learned supply stack: plain, shifted with committed capacity | Structural, from public outcomes |
+| E4 | Bid-based re-clearing | Structural, from bids |
+| E5 | Switchback experiment | Design-based benchmark, not feasible in practice |
+
+Control-function variants of E2a and E2b remain in the code as a
+robustness check but are not run by default.
 
 ## Setup
 
@@ -135,7 +155,7 @@ summary of each estimator's bias, error and coverage, and the run's
 metadata: hashes of the configuration and the hourly data, the seed,
 the package version, and the calibrated market components, such as
 the thermal offer stack. For the switchback benchmark, the column
-`interference_bias` records how much of its estimate comes from the
+`carryover_bias` records how much of its estimate comes from the
 batteries' operation carrying over between blocks or anticipating the
 next block.
 

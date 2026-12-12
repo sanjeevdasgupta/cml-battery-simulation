@@ -7,6 +7,7 @@ from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.estimators.switchback import SwitchbackEstimator
 from batsim.inputs.days import InputDays
+from batsim.outcomes import MEAN_PRICE, MarketPath
 from batsim.seeds import SeedBundle
 from batsim.simulate import run_simulation
 from batsim.switchback import run_switchback, switchback_assignment
@@ -45,29 +46,40 @@ def test_fleet_is_idle_in_off_blocks_and_inputs_match(
     assert factual.fleet_available.all()
 
 
-def test_block_contrast_recovers_a_constant_effect() -> None:
-    estimator = SwitchbackEstimator(
-        block_hours=24, burn_in_hours=0, confidence_level=0.95
+def _price_path(price: np.ndarray) -> MarketPath:
+    """A market path that only varies in its price."""
+    zeros = np.zeros(price.size)
+    return MarketPath(
+        np.datetime64("2025-01-01T00", "h") + np.arange(price.size),
+        price,
+        zeros,
+        zeros,
+        zeros,
+        zeros,
     )
+
+
+def test_block_contrast_recovers_a_constant_effect() -> None:
+    estimator = SwitchbackEstimator(24, 0, 0.95, 50, 1)
     on = np.repeat([True, False, True, False, True, False], 24)
     rng = np.random.default_rng(5)
-    hourly = rng.normal(50.0, 1.0, on.size) + 7.0 * on
-    effect, std_error = estimator.block_contrast(
-        hourly, on, np.ones(on.size, dtype=bool)
-    )
-    assert effect == pytest.approx(7.0, abs=0.5)
-    assert 0 < std_error < 1
+    price = rng.normal(50.0, 1.0, on.size) + 7.0 * on
+    effects = estimator.block_contrast(_price_path(price), on)
+    assert effects[MEAN_PRICE] == pytest.approx(7.0, abs=0.5)
 
 
 def test_burn_in_leaves_the_same_hours_of_every_block_out() -> None:
-    estimator = SwitchbackEstimator(
-        block_hours=24, burn_in_hours=6, confidence_level=0.95
-    )
+    estimator = SwitchbackEstimator(24, 6, 0.95, 50, 1)
     on = np.repeat([True, False, True, False], 24)
     hour = np.arange(on.size) % 24
     # The fleet only matters in the first six hours of the day.
-    hourly = np.where(on & (hour < 6), 10.0, 0.0)
-    effect, _ = estimator.block_contrast(
-        hourly + np.arange(on.size) * 1e-6, on, np.ones(on.size, dtype=bool)
-    )
-    assert effect == pytest.approx(0.0, abs=1e-3)
+    price = np.where(on & (hour < 6), 10.0, 0.0)
+    effects = estimator.block_contrast(_price_path(price), on)
+    assert effects[MEAN_PRICE] == pytest.approx(0.0)
+
+
+def test_too_few_blocks_give_no_estimate() -> None:
+    estimator = SwitchbackEstimator(24, 0, 0.95, 50, 1)
+    on = np.repeat([True, False], 24)
+    effects = estimator.block_contrast(_price_path(np.zeros(48)), on)
+    assert np.isnan(effects[MEAN_PRICE])

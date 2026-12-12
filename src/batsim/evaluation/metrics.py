@@ -34,7 +34,7 @@ def summarise(results: pd.DataFrame) -> pd.DataFrame:
         ``bias``, ``bias_mcse``, ``relative_bias``, ``error_sd``,
         ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``,
         ``mean_runtime_s``, ``mean_extrapolated_share`` and
-        ``mean_interference_bias``.
+        ``mean_carryover_bias``.
     """
     rows = []
     for (outcome, horizon, estimator), group in results.groupby(
@@ -82,7 +82,7 @@ def _measures(group: pd.DataFrame) -> dict[str, float]:
         "mean_extrapolated_share": float(
             group["extrapolated_share"].to_numpy().mean()
         ),
-        "mean_interference_bias": float(
-            group["interference_bias"].to_numpy().mean()
+        "mean_carryover_bias": float(
+            group["carryover_bias"].to_numpy().mean()
         ),
     }

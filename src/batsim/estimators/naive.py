@@ -1,116 +1,154 @@
-"""Naive regression of an outcome on the batteries' net discharge.
+"""Naive regression (E1) of market quantities on net battery discharge.
 
-Each hourly outcome is regressed on the fleet's net discharge
-(discharging minus charging), controlling for residual demand
-(demand minus available wind and solar) and the hour of day:
+The price and the wind and solar curtailment are each regressed on
+the fleet's net discharge (discharging minus charging), controlling
+for residual demand (demand minus available wind and solar) and the
+hour of day:
 
     y_t = b * net_t + c * residual_demand_t + hour-of-day effects + e_t
 
-The fleet's average effect is estimated as b times the average net
-discharge. This is how regression studies of storage and renewables
-typically proceed. It is biased because battery operation and prices
-are determined together, and because a single slope cannot capture
-an effect that differs between low-price and high-price hours.
+The batteries' change in each hour is taken to be b * net_t. Removing
+it from the observed price and curtailment gives the market without
+batteries, on which every outcome is computed. This is how regression
+studies of storage and renewables typically proceed. It is biased
+because battery operation and prices are determined together, and
+because a single slope cannot capture an effect that differs between
+low-price and high-price hours.
 
-Standard errors are heteroskedasticity- and autocorrelation-
-consistent (Newey and West, 1987, Econometrica 55(3), 703-708).
+Standard errors come from a moving-block bootstrap over whole days
+(Künsch, 1989, Annals of Statistics 17(3), 1217-1241), refitting the
+regressions on each resample, since most outcomes are ratios of the
+regressions' predictions.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import numpy as np
-import numpy.typing as npt
-import statsmodels.api as sm
-from scipy import stats
 
-from batsim.estimators.base import EstimateResult
+from batsim.estimators.base import (
+    EstimateResult,
+    bootstrap_std_errors,
+    build_results,
+)
+from batsim.estimators.bootstrap import block_rows
 from batsim.observe import AnalystData
-from batsim.outcomes import hourly_outcome, outcome_hours
-from batsim.types import FloatArray
+from batsim.outcomes import outcome_effects
+from batsim.types import FloatArray, IntArray
 
 HOURS_PER_DAY = 24
 
 
+@dataclasses.dataclass(frozen=True)
+class NaiveSettings:
+    """Bootstrap settings of the naive regression.
+
+    Attributes
+    ----------
+    bootstrap_replications : int
+        Number of bootstrap resamples for the standard error.
+    bootstrap_block_days : int
+        Length of the resampled blocks of days.
+    seed : int
+        Seed of the bootstrap.
+    """
+
+    bootstrap_replications: int
+    bootstrap_block_days: int
+    seed: int
+
+
 class NaiveRegression:
-    """Ordinary least squares with Newey-West standard errors.
+    """Ordinary least squares of price and curtailment on net discharge.
 
     Parameters
     ----------
-    hac_max_lags : int
-        Maximum lag of the Newey-West standard errors, hours.
+    settings : NaiveSettings
+        Bootstrap settings.
     confidence_level : float
         Coverage of the confidence interval, between 0 and 1.
     """
 
     estimator_id = "naive_regression"
 
-    def __init__(self, hac_max_lags: int, confidence_level: float) -> None:
-        self.hac_max_lags = hac_max_lags
+    def __init__(
+        self, settings: NaiveSettings, confidence_level: float
+    ) -> None:
+        self.settings = settings
         self.confidence_level = confidence_level
 
-    def estimate(self, data: AnalystData, outcome: str) -> EstimateResult:
-        """Estimate the fleet's average effect on ``outcome``.
+    def estimate(self, data: AnalystData) -> list[EstimateResult]:
+        """Estimate the fleet's effect on every outcome.
 
         Parameters
         ----------
         data : AnalystData
             Observed data of one period.
-        outcome : str
-            Outcome identifier from ``batsim.outcomes``.
 
         Returns
         -------
-        EstimateResult
-            Estimate, Newey-West standard error and confidence interval.
+        list of EstimateResult
+            One estimate per outcome, with bootstrap standard error
+            and normal confidence interval.
         """
         start = time.perf_counter()
-        hours = outcome_hours(outcome, data.timestamps)
-        y = hourly_outcome(
-            outcome, data.price_aud_per_mwh, data.curtailment_mw
-        )[hours]
-        design = _design_matrix(data, data.fleet_net_discharge_mw, hours)
-        net = data.fleet_net_discharge_mw[hours]
-        fit = sm.OLS(y, design).fit(
-            cov_type="HAC", cov_kwds={"maxlags": self.hac_max_lags}
+        design = _design_matrix(data)
+        components = np.column_stack(
+            [
+                data.price_aud_per_mwh,
+                data.wind_available_mw - data.wind_dispatch_mw,
+                data.solar_available_mw - data.solar_dispatch_mw,
+            ]
         )
-        slope = float(fit.params[0])
-        slope_se = float(fit.bse[0])
-        mean_net = float(net.mean())
-        effect = slope * mean_net
-        std_error = abs(mean_net) * slope_se
-        z = float(stats.norm.ppf(0.5 + self.confidence_level / 2))
-        return EstimateResult(
-            estimator_id=self.estimator_id,
-            outcome=outcome,
-            estimate=effect,
-            std_error=std_error,
-            ci_low=effect - z * std_error,
-            ci_high=effect + z * std_error,
-            runtime_s=time.perf_counter() - start,
+        net = data.fleet_net_discharge_mw
+
+        def effects(rows: IntArray) -> dict[str, float]:
+            slopes, *_ = np.linalg.lstsq(
+                design[rows], components[rows], rcond=None
+            )
+            change = net[rows, np.newaxis] * slopes[0]
+            observed = data.path.take(rows)
+            return outcome_effects(
+                observed,
+                observed.without_battery_changes(
+                    change[:, 0], change[:, 1], change[:, 2]
+                ),
+            )
+
+        rng = np.random.default_rng(self.settings.seed)
+        replicates = [
+            effects(
+                block_rows(
+                    data.n_hours, self.settings.bootstrap_block_days, rng
+                )
+            )
+            for _ in range(self.settings.bootstrap_replications)
+        ]
+        return build_results(
+            self.estimator_id,
+            effects(np.arange(data.n_hours)),
+            bootstrap_std_errors(replicates),
+            self.confidence_level,
+            time.perf_counter() - start,
         )
 
 
-def _design_matrix(
-    data: AnalystData, net: FloatArray, hours: npt.NDArray[np.bool_]
-) -> FloatArray:
+def _design_matrix(data: AnalystData) -> FloatArray:
     """Net discharge, residual demand and one dummy per hour of day.
 
-    Only the rows of ``hours`` are kept. The hour-of-day dummies
-    replace the constant; dummies of hours not present are dropped.
-    Net discharge is the first column.
+    The hour-of-day dummies replace the constant. Net discharge is
+    the first column.
     """
     residual_demand = (
         data.demand_mw - data.wind_available_mw - data.solar_available_mw
-    )[hours]
-    net = net[hours]
-    hour = data.timestamps[hours].astype(np.int64) % HOURS_PER_DAY
+    )
+    hour = data.timestamps.astype(np.int64) % HOURS_PER_DAY
     hour_dummies = (hour[:, np.newaxis] == np.arange(HOURS_PER_DAY)).astype(
         np.float64
     )
-    present = hour_dummies.any(axis=0)
     design: FloatArray = np.column_stack(
-        [net, residual_demand, hour_dummies[:, present]]
+        [data.fleet_net_discharge_mw, residual_demand, hour_dummies]
     )
     return design

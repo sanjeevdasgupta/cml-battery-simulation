@@ -6,20 +6,21 @@ import pytest
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
 from batsim.counterfactuals import short_run_counterfactual
+from batsim.estimators.base import EstimateResult
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.fitting import segment_columns, spline_knots
 from batsim.estimators.ml_counterfactual import (
     BoostingSettings,
     MLCounterfactual,
 )
-from batsim.estimators.naive import NaiveRegression
+from batsim.estimators.naive import NaiveRegression, NaiveSettings
 from batsim.estimators.supply_stack import SupplyStack, SupplyStackSettings
 from batsim.estimators.switchback import SwitchbackEstimator
-from batsim.evaluation.montecarlo import true_effect
+from batsim.evaluation.montecarlo import true_effects
 from batsim.inputs.days import InputDays
 from batsim.market.offers import PriceSteps
 from batsim.observe import AnalystData, observe
-from batsim.outcomes import MEAN_PRICE, OUTCOMES
+from batsim.outcomes import MEAN_PRICE, OUTCOMES, SOLAR_CAPTURE_PRICE
 from batsim.seeds import SeedBundle
 from batsim.simulate import run_simulation
 
@@ -33,6 +34,24 @@ def config(config: SimConfig) -> SimConfig:
     return dataclasses.replace(
         config, simulation=dataclasses.replace(config.simulation, n_days=7)
     )
+
+
+FAST_NAIVE = NaiveSettings(
+    bootstrap_replications=20, bootstrap_block_days=7, seed=1
+)
+
+
+def _by_outcome(results: list[EstimateResult]) -> dict[str, EstimateResult]:
+    """Index an estimator's results by outcome."""
+    assert [result.outcome for result in results] == list(OUTCOMES)
+    return {result.outcome: result for result in results}
+
+
+def _assert_valid(results: list[EstimateResult]) -> None:
+    """Every outcome has a finite estimate inside its interval."""
+    for result in _by_outcome(results).values():
+        assert np.isfinite(result.estimate), result.outcome
+        assert result.ci_low <= result.estimate <= result.ci_high
 
 
 def _steps(
@@ -97,14 +116,14 @@ def test_naive_regression_recovers_a_linear_effect() -> None:
     # discharge is random, independent of everything else, and lowers
     # the price by 0.3 AUD/MWh per MW.
     rng = np.random.default_rng(0)
-    n = 5000
+    n = 24 * 200
     net = rng.normal(-5.0, 100.0, n)
     residual_demand = rng.uniform(500.0, 1500.0, n)
     price = 20.0 + 0.05 * residual_demand - 0.3 * net + rng.normal(0, 5, n)
     data = _toy_data(price, net, residual_demand)
-    result = NaiveRegression(hac_max_lags=24, confidence_level=0.95).estimate(
-        data, MEAN_PRICE
-    )
+    result = _by_outcome(NaiveRegression(FAST_NAIVE, 0.95).estimate(data))[
+        MEAN_PRICE
+    ]
     true_effect = -0.3 * net.mean()
     assert result.ci_low <= true_effect <= result.ci_high
     assert result.estimate == pytest.approx(true_effect, abs=0.1)
@@ -126,39 +145,34 @@ def test_bid_based_on_hand_example() -> None:
         offers=offers,
         bids=bids,
     )
-    result = BidBasedCounterfactual().estimate(data, MEAN_PRICE)
+    result = _by_outcome(BidBasedCounterfactual().estimate(data))[MEAN_PRICE]
     assert result.estimate == pytest.approx(40.0)
     assert result.std_error == 0.0
 
 
-@pytest.mark.parametrize("outcome", OUTCOMES)
 def test_bid_based_matches_true_short_run_effect(
-    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
+    config: SimConfig, market: CalibratedMarket, days: InputDays
 ) -> None:
     # With fixed offers, re-clearing the observed bids reproduces the
-    # simulation's own counterfactual exactly.
+    # simulation's own counterfactual exactly, for every outcome.
     factual = run_simulation(config, market, days, SeedBundle.from_seed(8))
-    counterfactual = short_run_counterfactual(factual, config)
-    truth = true_effect(factual, counterfactual, outcome)
-    result = BidBasedCounterfactual().estimate(
-        observe(factual, config), outcome
+    truth = true_effects(factual, short_run_counterfactual(factual, config))
+    results = _by_outcome(
+        BidBasedCounterfactual().estimate(observe(factual, config))
     )
-    assert result.estimate == pytest.approx(truth, abs=1e-9)
+    for outcome in OUTCOMES:
+        assert results[outcome].estimate == pytest.approx(
+            truth[outcome], abs=1e-9
+        )
 
 
-@pytest.mark.parametrize("outcome", OUTCOMES)
 def test_naive_regression_runs_on_simulated_data(
-    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
+    config: SimConfig, market: CalibratedMarket, days: InputDays
 ) -> None:
     data = observe(
         run_simulation(config, market, days, SeedBundle.from_seed(8)), config
     )
-    settings = config.estimators
-    result = NaiveRegression(
-        settings.naive_regression.hac_max_lags, settings.confidence_level
-    ).estimate(data, outcome)
-    assert np.isfinite(result.estimate)
-    assert result.ci_low <= result.estimate <= result.ci_high
+    _assert_valid(NaiveRegression(FAST_NAIVE, 0.95).estimate(data))
 
 
 FAST_BOOSTING = BoostingSettings(
@@ -193,9 +207,11 @@ def test_ml_counterfactual_recovers_an_exogenous_effect(
     price = supply(load) + rng.normal(0.0, 2.0, n)
     data = _toy_data(price, net, residual_demand)
     truth = float(np.mean(supply(load) - supply(residual_demand)))
-    result = MLCounterfactual(
-        FAST_BOOSTING, 0.95, control_function=control_function, model=model
-    ).estimate(data, MEAN_PRICE)
+    result = _by_outcome(
+        MLCounterfactual(
+            FAST_BOOSTING, 0.95, control_function=control_function, model=model
+        ).estimate(data)
+    )[MEAN_PRICE]
     assert result.estimate == pytest.approx(truth, abs=0.25 * abs(truth))
     assert result.std_error > 0
     # Load with batteries spreads wider than without, so the
@@ -207,22 +223,22 @@ def test_ml_counterfactual_recovers_an_exogenous_effect(
 
 
 @pytest.mark.parametrize("model", ["trees", "spline"])
-@pytest.mark.parametrize("outcome", OUTCOMES)
+@pytest.mark.parametrize("control_function", [False, True])
 def test_ml_counterfactual_runs_on_simulated_data(
     config: SimConfig,
     market: CalibratedMarket,
     days: InputDays,
-    outcome: str,
+    control_function: bool,
     model: str,
 ) -> None:
     data = observe(
         run_simulation(config, market, days, SeedBundle.from_seed(8)), config
     )
-    result = MLCounterfactual(
-        FAST_BOOSTING, 0.95, control_function=True, model=model
-    ).estimate(data, outcome)
-    assert np.isfinite(result.estimate)
-    assert result.ci_low <= result.estimate <= result.ci_high
+    _assert_valid(
+        MLCounterfactual(
+            FAST_BOOSTING, 0.95, control_function=control_function, model=model
+        ).estimate(data)
+    )
 
 
 def test_switchback_compares_blocks_after_burn_in() -> None:
@@ -237,14 +253,38 @@ def test_switchback_compares_blocks_after_burn_in() -> None:
     data = _toy_data(
         price, np.zeros(len(hour)), np.zeros(len(hour)), fleet_available=on
     )
-    result = SwitchbackEstimator(24, 6, 0.95).estimate(data, MEAN_PRICE)
+    estimator = SwitchbackEstimator(24, 6, 0.95, 50, 1)
+    result = _by_outcome(estimator.estimate(data))[MEAN_PRICE]
     assert result.estimate == pytest.approx(-10.0)
     assert result.std_error == pytest.approx(0.0)
     with pytest.raises(ValueError, match="switchback"):
-        SwitchbackEstimator(24, 6, 0.95).estimate(
-            _toy_data(price, np.zeros(len(hour)), np.zeros(len(hour))),
-            MEAN_PRICE,
+        estimator.estimate(
+            _toy_data(price, np.zeros(len(hour)), np.zeros(len(hour)))
         )
+
+
+def test_switchback_estimates_ratio_outcomes() -> None:
+    # Solar output is 100 MW in even hours and 300 MW in odd ones; with
+    # the fleet on, prices are 20 lower in the odd hours only, so the
+    # solar capture price falls by 20 * 300 / 400 = 15.
+    n_days = 20
+    hour = np.arange(24 * n_days)
+    on = (hour // 24) % 2 == 1
+    odd = hour % 2 == 1
+    price = np.where(on & odd, 30.0, 50.0)
+    solar = np.where(odd, 300.0, 100.0)
+    data = dataclasses.replace(
+        _toy_data(
+            price, np.zeros(len(hour)), np.zeros(len(hour)), fleet_available=on
+        ),
+        solar_available_mw=solar,
+        solar_dispatch_mw=solar,
+    )
+    results = _by_outcome(
+        SwitchbackEstimator(24, 0, 0.95, 50, 1).estimate(data)
+    )
+    assert results[SOLAR_CAPTURE_PRICE].estimate == pytest.approx(-15.0)
+    assert results[MEAN_PRICE].estimate == pytest.approx(-10.0)
 
 
 def test_spline_extrapolates_linearly_beyond_the_data() -> None:
@@ -257,12 +297,14 @@ def test_spline_extrapolates_linearly_beyond_the_data() -> None:
     load = residual_demand - net
     price = 0.1 * load + 30.0
     data = _toy_data(price, net, residual_demand)
-    trees = MLCounterfactual(FAST_BOOSTING, 0.95, False).estimate(
-        data, MEAN_PRICE
-    )
-    spline = MLCounterfactual(
-        FAST_BOOSTING, 0.95, False, model="spline"
-    ).estimate(data, MEAN_PRICE)
+    trees = _by_outcome(
+        MLCounterfactual(FAST_BOOSTING, 0.95, False).estimate(data)
+    )[MEAN_PRICE]
+    spline = _by_outcome(
+        MLCounterfactual(FAST_BOOSTING, 0.95, False, model="spline").estimate(
+            data
+        )
+    )[MEAN_PRICE]
     truth = float(np.mean(-0.1 * net))
     assert spline.estimate == pytest.approx(truth, rel=0.05)
     assert abs(trees.estimate) < abs(truth)
@@ -287,22 +329,25 @@ def test_supply_stack_recovers_a_known_market() -> None:
         _toy_data(price, net, demand, demand=demand),
         thermal_dispatch_mw=demand - net,
     )
-    result = SupplyStack(FAST_STACK, 0.95).estimate(data, MEAN_PRICE)
+    result = _by_outcome(SupplyStack(FAST_STACK, 0.95).estimate(data))[
+        MEAN_PRICE
+    ]
     truth = float(np.mean(-net / 2.0))
     assert result.estimate == pytest.approx(truth, abs=0.5)
     assert result.estimator_id == "supply_stack"
 
 
-@pytest.mark.parametrize("outcome", OUTCOMES)
+@pytest.mark.parametrize("shifter", [None, "commit"])
 def test_supply_stack_runs_on_simulated_data(
-    config: SimConfig, market: CalibratedMarket, days: InputDays, outcome: str
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    shifter: str | None,
 ) -> None:
     data = observe(
         run_simulation(config, market, days, SeedBundle.from_seed(8)), config
     )
-    result = SupplyStack(FAST_STACK, 0.95).estimate(data, outcome)
-    assert np.isfinite(result.estimate)
-    assert result.ci_low <= result.estimate <= result.ci_high
+    _assert_valid(SupplyStack(FAST_STACK, 0.95, shifter).estimate(data))
 
 
 def test_commit_variant_separates_commitment_from_the_curve() -> None:
@@ -324,8 +369,12 @@ def test_commit_variant_separates_commitment_from_the_curve() -> None:
         thermal_dispatch_mw=output,
         thermal_committed_mw=committed,
     )
-    plain = SupplyStack(FAST_STACK, 0.95).estimate(data, MEAN_PRICE)
-    commit = SupplyStack(FAST_STACK, 0.95, "commit").estimate(data, MEAN_PRICE)
+    plain = _by_outcome(SupplyStack(FAST_STACK, 0.95).estimate(data))[
+        MEAN_PRICE
+    ]
+    commit = _by_outcome(
+        SupplyStack(FAST_STACK, 0.95, "commit").estimate(data)
+    )[MEAN_PRICE]
     truth = float(-0.05 * net.mean())
     assert commit.estimate == pytest.approx(truth, rel=0.1)
     assert abs(plain.estimate) < 0.5 * abs(truth)

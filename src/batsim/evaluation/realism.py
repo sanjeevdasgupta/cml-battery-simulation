@@ -48,6 +48,8 @@ class MarketHours:
         Energy price, AUD/MWh.
     curtailment_mw : numpy.ndarray of float
         Wind and solar output available but not dispatched, MW.
+    wind_dispatch_mw, solar_dispatch_mw : numpy.ndarray of float
+        Dispatched wind and solar output, MW.
     import_mw, export_mw : numpy.ndarray of float
         Flow into and out of the region, MW.
     import_limit_mw, export_limit_mw : numpy.ndarray of float
@@ -62,6 +64,8 @@ class MarketHours:
     hour_of_day: np.ndarray
     price_aud_per_mwh: FloatArray
     curtailment_mw: FloatArray
+    wind_dispatch_mw: FloatArray
+    solar_dispatch_mw: FloatArray
     import_mw: FloatArray
     export_mw: FloatArray
     import_limit_mw: FloatArray
@@ -104,6 +108,12 @@ def _midday_curtailment_share(hours: MarketHours) -> float:
     total = hours.curtailment_mw.sum()
     midday = np.isin(hours.hour_of_day, MIDDAY_HOURS)
     return float(hours.curtailment_mw[midday].sum() / total) if total else 0.0
+
+
+def _capture_price(hours: MarketHours, output: FloatArray) -> float:
+    """Output-weighted average price, AUD/MWh."""
+    total = float(output.sum())
+    return float((hours.price_aud_per_mwh * output).sum()) / total
 
 
 def _reserve_revenue_share(hours: MarketHours) -> float:
@@ -161,6 +171,18 @@ STATISTICS = (
         lambda h: float(h.curtailment_mw.mean()),
     ),
     Statistic(
+        "solar_capture_price",
+        "AUD/MWh",
+        False,
+        lambda h: _capture_price(h, h.solar_dispatch_mw),
+    ),
+    Statistic(
+        "wind_capture_price",
+        "AUD/MWh",
+        False,
+        lambda h: _capture_price(h, h.wind_dispatch_mw),
+    ),
+    Statistic(
         "midday_curtailment_share",
         "share of curtailment",
         False,
@@ -214,6 +236,8 @@ def simulated_hours(result: SimResult) -> MarketHours:
         hour_of_day=_hour_of_day(inputs.timestamps),
         price_aud_per_mwh=price,
         curtailment_mw=np.asarray(result.curtailment_mw),
+        wind_dispatch_mw=np.asarray(result.wind_dispatch_mw),
+        solar_dispatch_mw=np.asarray(result.solar_dispatch_mw),
         import_mw=np.asarray(result.import_mw),
         export_mw=np.asarray(result.export_mw),
         import_limit_mw=np.asarray(inputs.import_limit_mw),
@@ -262,6 +286,8 @@ def observed_hours(result: SimResult, hourly: pd.DataFrame) -> MarketHours:
         hour_of_day=_hour_of_day(inputs.timestamps),
         price_aud_per_mwh=price,
         curtailment_mw=curtailment.to_numpy(),
+        wind_dispatch_mw=real["wind_dispatch_mw"].to_numpy(),
+        solar_dispatch_mw=real["solar_dispatch_mw"].to_numpy(),
         import_mw=np.maximum(flow, 0.0),
         export_mw=np.maximum(-flow, 0.0),
         import_limit_mw=real["import_limit_mw"].to_numpy(),

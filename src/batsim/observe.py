@@ -22,7 +22,7 @@ import numpy.typing as npt
 
 from batsim.config import SimConfig
 from batsim.market.offers import PriceSteps
-from batsim.outcomes import curtailment_mw, net_discharge_mw
+from batsim.outcomes import MarketPath, curtailment_mw, net_discharge_mw
 from batsim.simulate import SimResult
 from batsim.types import BoolArray, FloatArray
 
@@ -139,11 +139,47 @@ class AnalystData:
         )
 
     @property
+    def path(self) -> MarketPath:
+        """Observed hourly quantities the outcomes are computed from."""
+        return MarketPath(
+            self.timestamps,
+            self.price_aud_per_mwh,
+            self.wind_available_mw,
+            self.solar_available_mw,
+            self.wind_dispatch_mw,
+            self.solar_dispatch_mw,
+        )
+
+    @property
     def fleet_net_discharge_mw(self) -> FloatArray:
         """Discharging minus charging of all batteries together, MW."""
         return net_discharge_mw(
             self.battery_charge_mw, self.battery_discharge_mw
         )
+
+
+def market_path(result: SimResult) -> MarketPath:
+    """Return the hourly quantities of a run the outcomes need.
+
+    Parameters
+    ----------
+    result : SimResult
+        Outcome of a simulation run.
+
+    Returns
+    -------
+    MarketPath
+        Price and wind and solar output available and dispatched.
+    """
+    inputs = result.inputs
+    return MarketPath(
+        inputs.timestamps,
+        result.price_aud_per_mwh,
+        inputs.wind_available_mw,
+        inputs.solar_available_mw,
+        result.wind_dispatch_mw,
+        result.solar_dispatch_mw,
+    )
 
 
 def observe(result: SimResult, config: SimConfig) -> AnalystData:
