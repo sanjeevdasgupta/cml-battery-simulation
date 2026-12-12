@@ -115,3 +115,15 @@ def test_replace_estimators_rejects_other_replications(
 def test_unknown_estimator_is_rejected(small_config: SimConfig) -> None:
     with pytest.raises(ValueError, match="unknown estimators"):
         select_estimators(build_estimators(small_config), ["oracle"])
+
+
+def test_parallel_replications_match_a_single_process(
+    small_config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    single = run_monte_carlo(small_config, market, days, ["bid_based"])
+    parallel = run_monte_carlo(
+        small_config, market, days, ["bid_based"], workers=2
+    )
+    pd.testing.assert_frame_equal(
+        single.drop(columns="runtime_s"), parallel.drop(columns="runtime_s")
+    )

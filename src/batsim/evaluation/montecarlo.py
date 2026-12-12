@@ -31,6 +31,7 @@ always-on and always-off runs has no such carryover.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import logging
 from collections.abc import Sequence
 
@@ -58,6 +59,7 @@ from batsim.estimators.supply_stack import (
     SupplyStackSettings,
 )
 from batsim.estimators.switchback import SwitchbackEstimator
+from batsim.evaluation.parallel import map_replications
 from batsim.inputs.days import InputDays
 from batsim.observe import market_path, observe
 from batsim.outcomes import outcome_effects
@@ -326,6 +328,7 @@ def run_monte_carlo(
     market: CalibratedMarket,
     days: InputDays,
     estimator_ids: Sequence[str] | None = None,
+    workers: int = 1,
 ) -> pd.DataFrame:
     """Run all configured replications.
 
@@ -340,6 +343,9 @@ def run_monte_carlo(
         Historical days the inputs are drawn from.
     estimator_ids : sequence of str, optional
         Identifiers of the estimators to apply; all of them by default.
+    workers : int
+        Number of processes the replications are spread over; the
+        results do not depend on it.
 
     Returns
     -------
@@ -349,13 +355,10 @@ def run_monte_carlo(
     estimators = build_estimators(config)
     if estimator_ids is not None:
         estimators = select_estimators(estimators, estimator_ids)
-    n_replications = config.monte_carlo.n_replications
-    frames = []
-    for replication in range(n_replications):
-        logger.info("replication %d of %d", replication + 1, n_replications)
-        frames.append(
-            run_replication(config, market, days, replication, estimators)
-        )
+    task = functools.partial(
+        run_replication, config, market, days, estimators=estimators
+    )
+    frames = map_replications(task, config.monte_carlo.n_replications, workers)
     return pd.concat(frames, ignore_index=True)
 
 

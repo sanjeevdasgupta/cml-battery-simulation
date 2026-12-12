@@ -40,7 +40,7 @@ marginal effect is the truth an estimator would have to recover.
 from __future__ import annotations
 
 import dataclasses
-import logging
+import functools
 from collections.abc import Mapping
 
 import pandas as pd
@@ -62,13 +62,12 @@ from batsim.estimators.base import (
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.supply_stack import SupplyStack, SupplyStackSettings
 from batsim.evaluation.montecarlo import true_effects
+from batsim.evaluation.parallel import map_replications
 from batsim.inputs.days import InputDays
 from batsim.observe import market_path, observe
 from batsim.outcomes import OUTCOMES, outcome_effects
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import run_simulation
-
-logger = logging.getLogger(__name__)
+from batsim.simulate import SimResult, run_simulation
 
 DIRECT = "direct"
 """Effect with every other battery keeping its plan."""
@@ -188,6 +187,7 @@ def group_effects(
     days: InputDays,
     replication: int,
     estimators: list[OperationChangeEstimator],
+    factual: SimResult | None = None,
 ) -> pd.DataFrame:
     """Return each group's true direct and total effects and estimates.
 
@@ -203,6 +203,8 @@ def group_effects(
         Replication index, starting at 0.
     estimators : list of OperationChangeEstimator
         Estimators of the direct effect.
+    factual : SimResult, optional
+        The replication's run with today's fleet, if already simulated.
 
     Returns
     -------
@@ -211,7 +213,10 @@ def group_effects(
         columns in ``GROUP_COLUMNS``.
     """
     seed = replication_seed(config.monte_carlo.base_seed, replication)
-    factual = run_simulation(config, market, days, SeedBundle.from_seed(seed))
+    if factual is None:
+        factual = run_simulation(
+            config, market, days, SeedBundle.from_seed(seed)
+        )
     names = factual.battery_plan.names
     truths = {
         battery: {
@@ -255,6 +260,7 @@ def fleet_scaling(
     days: InputDays,
     replication: int,
     estimators: list[OperationChangeEstimator],
+    runs: Mapping[float, SimResult] | None = None,
 ) -> pd.DataFrame:
     """Return marginal, direct marginal and average effects by fleet size.
 
@@ -270,6 +276,9 @@ def fleet_scaling(
         Replication index, starting at 0.
     estimators : list of OperationChangeEstimator
         Estimators of the direct marginal and average effects.
+    runs : mapping of float to SimResult, optional
+        The replication's runs at each size in ``FLEET_FACTORS``, if
+        already simulated (see ``fleet_runs``).
 
     Returns
     -------
@@ -279,15 +288,8 @@ def fleet_scaling(
         Effects are per 100 MW of storage power.
     """
     seed = replication_seed(config.monte_carlo.base_seed, replication)
-    runs = {
-        factor: run_simulation(
-            config,
-            scaled_market(market, factor),
-            days,
-            SeedBundle.from_seed(seed),
-        )
-        for factor in FLEET_FACTORS
-    }
+    if runs is None:
+        runs = fleet_runs(config, market, days, replication)
     today_mw = sum(battery.power_mw for battery in market.batteries)
     step_mw = FLEET_STEP * today_mw
     rows: list[dict[str, object]] = []
@@ -356,11 +358,88 @@ def fleet_scaling(
     return pd.DataFrame(rows, columns=list(SCALING_COLUMNS))
 
 
+def fleet_runs(
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    replication: int,
+) -> dict[float, SimResult]:
+    """Simulate one replication at every size in ``FLEET_FACTORS``.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components with today's fleet.
+    days : InputDays
+        Historical days the inputs are drawn from.
+    replication : int
+        Replication index, starting at 0.
+
+    Returns
+    -------
+    dict of float to SimResult
+        The run at each fleet size, all with the replication's seed;
+        the run at 1 is the replication's run with today's fleet.
+    """
+    seed = replication_seed(config.monte_carlo.base_seed, replication)
+    return {
+        factor: run_simulation(
+            config,
+            scaled_market(market, factor),
+            days,
+            SeedBundle.from_seed(seed),
+        )
+        for factor in FLEET_FACTORS
+    }
+
+
+def replication_results(
+    config: SimConfig,
+    market: CalibratedMarket,
+    days: InputDays,
+    estimators: list[OperationChangeEstimator],
+    replication: int,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return one replication's group-effect and fleet-scaling results.
+
+    Each fleet size is simulated once; the group effects use the run
+    with today's fleet.
+
+    Parameters
+    ----------
+    config : SimConfig
+        Simulation configuration.
+    market : CalibratedMarket
+        Calibrated market components with today's fleet.
+    days : InputDays
+        Historical days the inputs are drawn from.
+    estimators : list of OperationChangeEstimator
+        Estimators of the direct, direct marginal and average effects.
+    replication : int
+        Replication index, starting at 0.
+
+    Returns
+    -------
+    group, scaling : pandas.DataFrame
+        Results of ``group_effects`` and ``fleet_scaling``.
+    """
+    runs = fleet_runs(config, market, days, replication)
+    return (
+        group_effects(
+            config, market, days, replication, estimators, runs[1.0]
+        ),
+        fleet_scaling(config, market, days, replication, estimators, runs),
+    )
+
+
 def run_group_and_marginal(
     config: SimConfig,
     market: CalibratedMarket,
     days: InputDays,
     n_replications: int | None = None,
+    workers: int = 1,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Run the group-effect and fleet-scaling replications.
 
@@ -376,6 +455,9 @@ def run_group_and_marginal(
         Number of replications; ``monte_carlo.n_replications`` by
         default. Replication ``r`` shares its seed with replication
         ``r`` of the main study.
+    workers : int
+        Number of processes the replications are spread over; the
+        results do not depend on it.
 
     Returns
     -------
@@ -383,24 +465,22 @@ def run_group_and_marginal(
         Results of ``group_effects`` and ``fleet_scaling`` for every
         replication.
     """
-    estimators = build_change_estimators(config)
     n = (
         config.monte_carlo.n_replications
         if n_replications is None
         else n_replications
     )
-    groups, scalings = [], []
-    for replication in range(n):
-        logger.info("replication %d of %d", replication + 1, n)
-        groups.append(
-            group_effects(config, market, days, replication, estimators)
-        )
-        scalings.append(
-            fleet_scaling(config, market, days, replication, estimators)
-        )
+    task = functools.partial(
+        replication_results,
+        config,
+        market,
+        days,
+        build_change_estimators(config),
+    )
+    results = map_replications(task, n, workers)
     return (
-        pd.concat(groups, ignore_index=True),
-        pd.concat(scalings, ignore_index=True),
+        pd.concat([group for group, _ in results], ignore_index=True),
+        pd.concat([scaling for _, scaling in results], ignore_index=True),
     )
 
 

@@ -3,7 +3,7 @@
 Usage::
 
     uv run python scripts/run_montecarlo.py [CONFIG] [--scenario NAME]
-        [--estimators ID ...] [--out FOLDER]
+        [--estimators ID ...] [--workers N] [--out FOLDER]
     uv run python scripts/run_montecarlo.py [CONFIG] --scenario NAME
         --estimators ID ... --update REPLICATIONS_CSV
 
@@ -76,6 +76,13 @@ def main() -> None:
         help="replace these estimators' rows in an earlier results file",
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="processes to spread replications over (default: 1); "
+        "results do not depend on it",
+    )
+    parser.add_argument(
         "--out",
         default=ROOT / "results",
         type=Path,
@@ -90,7 +97,9 @@ def main() -> None:
     processed = read_processed(config.data, ROOT)
     market = calibrate_market(config, processed)
     days = build_input_days(config, processed)
-    results = run_monte_carlo(config, market, days, args.estimators)
+    results = run_monte_carlo(
+        config, market, days, args.estimators, args.workers
+    )
     if args.update is not None:
         _update(args.update, results, args)
         return

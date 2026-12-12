@@ -3,7 +3,7 @@
 Usage::
 
     uv run python scripts/run_group_and_marginal.py [CONFIG]
-        [--scenario NAME] [--replications N] [--out FOLDER]
+        [--scenario NAME] [--replications N] [--workers N] [--out FOLDER]
 
 For one scenario (default S0, see ``batsim.scenarios``), computes each
 battery group's true direct and total effects and the true marginal,
@@ -70,6 +70,13 @@ def main() -> None:
         help="number of replications (default: from the configuration)",
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="processes to spread replications over (default: 1); "
+        "results do not depend on it",
+    )
+    parser.add_argument(
         "--out",
         default=ROOT / "results",
         type=Path,
@@ -83,7 +90,7 @@ def main() -> None:
     market = calibrate_market(config, processed)
     days = build_input_days(config, processed)
     groups, scaling = run_group_and_marginal(
-        config, market, days, args.replications
+        config, market, days, args.replications, args.workers
     )
 
     args.out.mkdir(parents=True, exist_ok=True)

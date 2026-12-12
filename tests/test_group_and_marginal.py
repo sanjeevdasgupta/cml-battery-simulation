@@ -21,8 +21,10 @@ from batsim.evaluation.group_and_marginal import (
     SCALING_COLUMNS,
     TOTAL,
     build_change_estimators,
+    fleet_runs,
     fleet_scaling,
     group_effects,
+    run_group_and_marginal,
     scaled_market,
 )
 from batsim.evaluation.metrics import summarise
@@ -162,4 +164,36 @@ def test_fleet_scaling_reports_effects_per_hundred_mw(
     )
     pd.testing.assert_series_equal(
         truth[AVERAGE], truth[DIRECT_MARGINAL], check_names=False
+    )
+
+
+def test_shared_runs_and_workers_do_not_change_results(
+    small_config: SimConfig, market: CalibratedMarket, days: InputDays
+) -> None:
+    # The group effects reuse the fleet-scaling run at today's size,
+    # and replications may run in parallel; neither changes anything.
+    config = dataclasses.replace(
+        small_config,
+        monte_carlo=dataclasses.replace(
+            small_config.monte_carlo, n_replications=2
+        ),
+    )
+    estimators = build_change_estimators(config)
+    runs = fleet_runs(config, market, days, 1)
+    separate = group_effects(config, market, days, 1, estimators)
+    shared = group_effects(config, market, days, 1, estimators, runs[1.0])
+    columns = [c for c in GROUP_COLUMNS if c != "runtime_s"]
+    pd.testing.assert_frame_equal(separate[columns], shared[columns])
+    groups, scaling = run_group_and_marginal(config, market, days, workers=2)
+    pd.testing.assert_frame_equal(
+        groups[groups["replication"] == 1][columns].reset_index(drop=True),
+        separate[columns],
+    )
+    scaling_columns = [c for c in SCALING_COLUMNS if c != "runtime_s"]
+    expected = fleet_scaling(config, market, days, 1, estimators, runs)
+    pd.testing.assert_frame_equal(
+        scaling[scaling["replication"] == 1][scaling_columns].reset_index(
+            drop=True
+        ),
+        expected[scaling_columns],
     )
