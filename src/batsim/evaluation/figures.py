@@ -93,10 +93,12 @@ GROUP_SHADES = ("#c9d6e4", "#8eabc8", "#4f739a")
 
 STYLE: dict[RcKeyType, Any] = {
     "font.size": 9,
-    "font.family": "DejaVu Sans",
+    # Calibri Light where installed, to match the paper's text; Carlito
+    # has the same metrics and DejaVu Sans ships with matplotlib.
+    "font.family": ["Calibri", "Carlito", "DejaVu Sans"],
+    "font.weight": 300,
     "axes.edgecolor": GRID,
     "axes.labelcolor": TEXT_MUTED,
-    "axes.titleweight": "bold",
     "axes.titlesize": 10,
     "xtick.color": TEXT_MUTED,
     "ytick.color": TEXT,
@@ -105,7 +107,7 @@ STYLE: dict[RcKeyType, Any] = {
 """Matplotlib settings shared by every figure."""
 DPI = 200
 """Resolution of the saved figures."""
-FOOTNOTE_CHARS = 175
+FOOTNOTE_CHARS = 215
 """Characters per footnote line at the figures' width."""
 RELATIVE_CUT = 150.0
 """Relative bias and error beyond this percentage are drawn cut."""
@@ -161,7 +163,9 @@ class StudyResults:
     battery_mw: dict[str, float]
 
 
-def load_results(folder: Path, run: str) -> StudyResults:
+def load_results(
+    folder: Path, run: str, extensions_run: str | None = None
+) -> StudyResults:
     """Read the result files of one run.
 
     Parameters
@@ -171,6 +175,9 @@ def load_results(folder: Path, run: str) -> StudyResults:
     run : str
         Prefix shared by the run's files, such as
         ``"2026-12-12_base"``.
+    extensions_run : str, optional
+        Prefix of the group-effect and fleet-scaling files, when they
+        come from a separate run; by default ``run``.
 
     Returns
     -------
@@ -187,16 +194,17 @@ def load_results(folder: Path, run: str) -> StudyResults:
         ignore_index=True,
     )
     prefix = folder / f"{run}_{DEEP_DIVE}"
+    extensions = folder / f"{extensions_run or run}_{DEEP_DIVE}"
     metadata = json.loads(
-        Path(f"{prefix}_group_and_marginal_metadata.json").read_text(
+        Path(f"{extensions}_group_and_marginal_metadata.json").read_text(
             encoding="utf-8"
         )
     )
     return StudyResults(
         summary=summary,
         replications=pd.read_csv(f"{prefix}_replications.csv"),
-        fleet_scaling=pd.read_csv(f"{prefix}_fleet_scaling_summary.csv"),
-        group_effects=pd.read_csv(f"{prefix}_group_effects_summary.csv"),
+        fleet_scaling=pd.read_csv(f"{extensions}_fleet_scaling_summary.csv"),
+        group_effects=pd.read_csv(f"{extensions}_group_effects_summary.csv"),
         battery_mw=battery_mw(metadata),
     )
 
@@ -324,7 +332,9 @@ def bias_and_noise(results: StudyResults) -> Figure:
             ax.set_xticks(np.arange(0, RELATIVE_CUT + 1, 25))
             ax.set_xlabel("% of the true effect")
             short = title.replace(" per MWh available", "")
-            ax.set_title(f"{short}\n(true effect {truth:+.1f})", loc="left")
+            ax.set_title(
+                f"{short}\n(true effect {_signed(truth, 1)})", loc="left"
+            )
             clean_axes(ax, "x")
         _legend(fig, axes[0], columns=2)
         finish_figure(
@@ -334,8 +344,8 @@ def bias_and_noise(results: StudyResults) -> Figure:
             "Errors against the short-run truth over 100 replications, as "
             "a share of the true effect (AUD/MWh for capture price and "
             "revenue, MW for curtailment). Bars longer than "
-            f"{RELATIVE_CUT:.0f}% are drawn broken; the number in bold is "
-            "their full length. " + DEEP_DIVE_NOTE,
+            f"{RELATIVE_CUT:.0f}% are drawn broken; the number beside "
+            "them gives their full length. " + DEEP_DIVE_NOTE,
             top=0.9,
         )
     return fig
@@ -361,7 +371,7 @@ def short_vs_long_run(results: StudyResults) -> Figure:
         for ax, (title, outcome) in zip(axes, outcomes, strict=True):
             truth = _error_spread_panel(ax, results.replications, outcome)
             ax.set_title(
-                f"{title}\n(short-run effect {truth:+.1f})", loc="left"
+                f"{title}\n(short-run effect {_signed(truth, 1)})", loc="left"
             )
         _legend(fig, axes[0], columns=3)
         finish_figure(
@@ -640,6 +650,24 @@ def _legend(fig: Figure, ax: Axes, columns: int) -> None:
     )
 
 
+def _signed(value: float, digits: int) -> str:
+    """Return ``value`` with its sign, using a true minus sign.
+
+    Parameters
+    ----------
+    value : float
+        Number to format.
+    digits : int
+        Digits after the decimal point.
+
+    Returns
+    -------
+    str
+        Such as ``"+43.5"`` or ``"\N{MINUS SIGN}28.5"``.
+    """
+    return f"{value:+.{digits}f}".replace("-", "\N{MINUS SIGN}")
+
+
 def finish_figure(
     fig: Figure,
     headline: str,
@@ -662,7 +690,7 @@ def finish_figure(
         Edges of the area the panels are fitted into, as shares of the
         figure.
     """
-    fig.suptitle(headline, x=0.01, ha="left", fontweight="bold", fontsize=12)
+    fig.suptitle(headline, x=0.01, ha="left", fontsize=12)
     fig.text(
         0.01,
         0.01,
@@ -808,7 +836,6 @@ def _cut_bars(
             va="center",
             fontsize=7.5,
             color=TEXT_MUTED,
-            fontweight="bold" if length > RELATIVE_CUT else "normal",
         )
 
 
@@ -866,7 +893,7 @@ def _error_spread_panel(
             ax.text(
                 0.97 * reach,
                 row + 0.36,
-                f"5–95%: {low:+.0f} to {high:+.0f}",
+                f"5–95%: {_signed(low, 0)} to {_signed(high, 0)}",
                 ha="right",
                 va="center",
                 fontsize=7.5,
@@ -926,7 +953,6 @@ def _marginal_panel(
             color=colour,
             va="center",
             fontsize=8.5,
-            fontweight="bold" if colour == TEXT else "normal",
         )
     ax.set_xlim(sizes[0] - 0.1, sizes[-1] + 0.45)
     ax.set_ylim(0, None)
@@ -946,7 +972,6 @@ def _group_panel(
         f"  {fleet:.1f}",
         va="center",
         fontsize=8.5,
-        fontweight="bold",
     )
     for row, values in enumerate(segments, start=1):
         left = 0.0
@@ -978,7 +1003,6 @@ def _group_panel(
             f"{left:.1f}",
             va="bottom",
             fontsize=8.5,
-            fontweight="bold",
             zorder=4,
             bbox=box,
         )
@@ -1017,7 +1041,6 @@ def _group_row_labels(ax: Axes) -> None:
             transform=axis,
             ha="right",
             va="bottom",
-            fontweight="bold",
             fontsize=9,
         )
         ax.text(

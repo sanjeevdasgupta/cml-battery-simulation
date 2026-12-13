@@ -2,17 +2,18 @@
 
 Usage::
 
-    uv run python scripts/plot_results.py RUN [--results FOLDER]
-        [--out FOLDER]
+    uv run python scripts/plot_results.py RUN [--extensions-run RUN]
+        [--results FOLDER] [--out FOLDER]
 
 RUN is the prefix shared by the run's result files, such as
-``2026-12-12_base``. Reads the main study's summaries of every
-scenario and, for the deep-dive scenario (S6), its replications and
-the group-effect and fleet-scaling results; see
-``batsim.evaluation.figures``. Also draws the schematic of price
-setting with and without batteries (``batsim.evaluation.schematic``),
-which does not depend on the results. Writes one PNG file per figure,
-named with the run's prefix.
+``2026-12-12_base``; ``--extensions-run`` names the prefix of the
+group-effect and fleet-scaling files when they come from another run.
+Reads the main study's summaries of every scenario and, for the
+deep-dive scenario (S6), its replications and the group-effect and
+fleet-scaling results; see ``batsim.evaluation.figures``. Also draws the
+schematic of price setting with and without batteries
+(``batsim.evaluation.schematic``), which does not depend on the results.
+Writes one PNG file per figure, named with the run's prefix.
 """
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ def main() -> None:
         help="prefix of the run's result files, such as 2026-12-12_base",
     )
     parser.add_argument(
+        "--extensions-run",
+        help="prefix of the group-effect and fleet-scaling files, when "
+        "they come from a separate run (default: RUN)",
+    )
+    parser.add_argument(
         "--results",
         default=ROOT / "results",
         type=Path,
@@ -51,7 +57,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    results = load_results(args.results, args.run)
+    results = load_results(args.results, args.run, args.extensions_run)
     paths = [
         save_schematic(args.out, args.run),
         *save_figures(results, args.out, args.run),

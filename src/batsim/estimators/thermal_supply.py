@@ -5,8 +5,11 @@ investment, renewable energy, and market equilibrium, Econometrica
 93(3), 891-927, Section 3.2) learn a supply relationship for
 dispatchable generators with three features kept here:
 
-- day-specific curves: each day's curve is fitted on that day and the
-  six before it;
+- day-specific curves: each day's curve is fitted on a window of that
+  day and the days before it. Butters et al. use a week; their curve
+  has five parameters, while the spline here has one per knot, and a
+  window of four weeks (set in the configuration) fits the steep top
+  of the stack better;
 - ramping: more output last hour makes more capacity available now,
   so the curve shifts towards more output;
 - supply shocks: each hour's deviation from the curve is backed out

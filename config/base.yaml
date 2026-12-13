@@ -311,16 +311,17 @@ estimators:
     # Estimators E3a and E3b, adapted from Butters, Dorsey and
     # Gowrisankaran (2025, Econometrica 93(3), 891-927, Section 3.2):
     # the price as a non-decreasing spline in thermal output, one curve
-    # per day fitted on that day and the six before it, shifted by last
-    # hour's output (ramping) and, in E3b, by committed capacity; each
-    # hour's supply shock is kept as a sideways (capacity) or price
-    # shift. The shares of wind and of solar dispatched as functions of
+    # per day fitted on that day and the 27 before it (Butters et al.
+    # use a week; their curve has five parameters, this spline nine
+    # knots), shifted by last hour's output (ramping) and, in E3b, by
+    # committed capacity; each hour's supply shock is kept as a sideways
+    # (capacity) or price shift. The shares of wind and of solar dispatched as functions of
     # price and net imports as a function of the price gap to the
     # neighbour are monotone splines with knots at deciles; then the
     # market is cleared again without batteries.
     knots: 9
-    window_days: 7
-    window_knots: 4
+    window_days: 28
+    window_knots: 9
     shock: price
     bootstrap_replications: 30
     bootstrap_block_days: 7

@@ -174,7 +174,8 @@ update to its metadata.
 ## Figures
 
 ```bash
-uv run python scripts/plot_results.py 2026-12-12_base
+uv run python scripts/plot_results.py 2026-12-12_base \
+    --extensions-run 2026-12-13_base
 ```
 
 This draws the schematic of how offers and bids set the price with
@@ -184,14 +185,18 @@ with the given prefix and writes them as PNG files to
 `results/figures/` (see `batsim/evaluation/figures.py`). It needs the
 main study's summaries of all scenarios (S0 to S6) and, for S6, its
 replications and the results of
-`scripts/run_group_and_marginal.py --scenario S6`. The headlines state
-the findings of the run of 12 December 2026; check them against any
-new run.
+`scripts/run_group_and_marginal.py --scenario S6`, which
+`--extensions-run` points to when it has its own prefix. The headlines
+state the findings of the runs of 12 and 13 December 2026; check them
+against any new run. Text is set in Calibri Light, to match the paper,
+where that font is installed; elsewhere matplotlib falls back to
+Carlito, which has the same letter widths, or DejaVu Sans.
 
 ## Appendix tables
 
 ```bash
-uv run python scripts/write_appendix_tables.py 2026-12-12_base
+uv run python scripts/write_appendix_tables.py 2026-12-12_base \
+    --extensions-run 2026-12-13_base
 ```
 
 This writes the appendix tables of the same run to `results/tables/`,

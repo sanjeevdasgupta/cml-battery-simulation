@@ -2,16 +2,17 @@
 
 Usage::
 
-    uv run python scripts/write_appendix_tables.py RUN [--results FOLDER]
-        [--out FOLDER]
+    uv run python scripts/write_appendix_tables.py RUN
+        [--extensions-run RUN] [--results FOLDER] [--out FOLDER]
 
 RUN is the prefix shared by the run's result files, such as
-``2026-12-12_base``. Reads the main study's summaries of every
-scenario and the group-effect and fleet-scaling results of S0 and S6;
-see ``batsim.evaluation.tables``. Writes one CSV file per table, with
-every number formatted as reported, and one text file with the
-section introductions, table titles and notes, all named with the
-run's prefix.
+``2026-12-12_base``; ``--extensions-run`` names the prefix of the
+group-effect and fleet-scaling files when they come from another run.
+Reads the main study's summaries of every scenario and the group-effect
+and fleet-scaling results of S0 and S6; see
+``batsim.evaluation.tables``. Writes one CSV file per table, with every
+number formatted as reported, and one text file with the section
+introductions, table titles and notes, all named with the run's prefix.
 """
 
 from __future__ import annotations
@@ -39,6 +40,11 @@ def main() -> None:
         help="prefix of the run's result files, such as 2026-12-12_base",
     )
     parser.add_argument(
+        "--extensions-run",
+        help="prefix of the group-effect and fleet-scaling files, when "
+        "they come from a separate run (default: RUN)",
+    )
+    parser.add_argument(
         "--results",
         default=ROOT / "results",
         type=Path,
@@ -53,7 +59,9 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    sections = appendix_sections(load_appendix_results(args.results, args.run))
+    sections = appendix_sections(
+        load_appendix_results(args.results, args.run, args.extensions_run)
+    )
     paths = write_tables(sections, args.out, args.run)
     logger.info("wrote %d files to %s", len(paths), args.out)
 

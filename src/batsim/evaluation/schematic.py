@@ -388,7 +388,6 @@ def _equilibrium(
         va="center",
         fontsize=8.5,
         color=colour,
-        fontweight="bold",
         arrowprops={"arrowstyle": "-", "color": colour, "lw": 0.8},
     )
 

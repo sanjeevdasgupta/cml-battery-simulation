@@ -212,7 +212,9 @@ class AppendixResults:
     battery_mw: dict[str, float]
 
 
-def load_appendix_results(folder: Path, run: str) -> AppendixResults:
+def load_appendix_results(
+    folder: Path, run: str, extensions_run: str | None = None
+) -> AppendixResults:
     """Read the result files of one run.
 
     Parameters
@@ -222,19 +224,25 @@ def load_appendix_results(folder: Path, run: str) -> AppendixResults:
     run : str
         Prefix shared by the run's files, such as
         ``"2026-12-12_base"``.
+    extensions_run : str, optional
+        Prefix of the group-effect and fleet-scaling files, when they
+        come from a separate run; by default ``run``.
 
     Returns
     -------
     AppendixResults
         The tables the appendix needs.
     """
+    extensions = extensions_run or run
 
-    def read(scenarios: tuple[str, ...], suffix: str) -> pd.DataFrame:
+    def read(
+        scenarios: tuple[str, ...], suffix: str, prefix: str = run
+    ) -> pd.DataFrame:
         return pd.concat(
             [
-                pd.read_csv(folder / f"{run}_{scenario}_{suffix}.csv").assign(
-                    scenario=scenario
-                )
+                pd.read_csv(
+                    folder / f"{prefix}_{scenario}_{suffix}.csv"
+                ).assign(scenario=scenario)
                 for scenario in scenarios
             ],
             ignore_index=True,
@@ -243,16 +251,20 @@ def load_appendix_results(folder: Path, run: str) -> AppendixResults:
     return AppendixResults(
         run=run,
         summary=read(tuple(SCENARIOS), "summary"),
-        group_summary=read(EXTENSION_SCENARIOS, "group_effects_summary"),
-        group_replications=read(
-            EXTENSION_SCENARIOS, "group_effects_replications"
+        group_summary=read(
+            EXTENSION_SCENARIOS, "group_effects_summary", extensions
         ),
-        scaling_summary=read(EXTENSION_SCENARIOS, "fleet_scaling_summary"),
+        group_replications=read(
+            EXTENSION_SCENARIOS, "group_effects_replications", extensions
+        ),
+        scaling_summary=read(
+            EXTENSION_SCENARIOS, "fleet_scaling_summary", extensions
+        ),
         battery_mw=battery_mw(
             json.loads(
                 (
-                    folder
-                    / f"{run}_{DEEP_DIVE}_group_and_marginal_metadata.json"
+                    folder / f"{extensions}_{DEEP_DIVE}"
+                    "_group_and_marginal_metadata.json"
                 ).read_text(encoding="utf-8")
             )
         ),
