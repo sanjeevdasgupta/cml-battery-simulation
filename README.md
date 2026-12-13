@@ -171,6 +171,38 @@ uv run python scripts/run_montecarlo.py --scenario S2 \
 This rewrites that replications file and its summary, and adds the
 update to its metadata.
 
+## Figures
+
+```bash
+uv run python scripts/plot_results.py 2026-12-12_base
+```
+
+This draws the schematic of how offers and bids set the price with
+and without batteries (`batsim/evaluation/schematic.py`) and the
+study's six results figures from the result files whose names start
+with the given prefix and writes them as PNG files to
+`results/figures/` (see `batsim/evaluation/figures.py`). It needs the
+main study's summaries of all scenarios (S0 to S6) and, for S6, its
+replications and the results of
+`scripts/run_group_and_marginal.py --scenario S6`. The headlines state
+the findings of the run of 12 December 2026; check them against any
+new run.
+
+## Appendix tables
+
+```bash
+uv run python scripts/write_appendix_tables.py 2026-12-12_base
+```
+
+This writes the appendix tables of the same run to `results/tables/`,
+one CSV file per table with every number formatted as reported:
+Tables A1 to A7 with every estimator's performance by outcome and
+scenario, and Tables A8 and A9 with the group effects and fleet
+scaling in S0 and S6 (see `batsim/evaluation/tables.py`). A text file
+next to them holds the introductions, titles and notes. It needs the
+main study's summaries of all scenarios and the results of
+`scripts/run_group_and_marginal.py` for S0 and S6.
+
 ## Layout
 
 | Folder | Content |

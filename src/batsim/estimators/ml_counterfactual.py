@@ -7,7 +7,8 @@ function of the load the other generators must meet,
           + battery charging_t - battery discharging_t,
 
 and of controls X_t (hour of day, the neighbouring region's price and
-the interconnector limits). The batteries' change in each hour is the
+the interconnector limits), within supply regimes. The batteries'
+change in each hour is the
 difference between the prediction at the observed load and at the
 load without batteries, R_t (demand minus available wind and solar):
 
@@ -16,20 +17,33 @@ load without batteries, R_t (demand minus available wind and solar):
 Removing these changes from the observed price and curtailment gives
 the market without batteries, on which every outcome is computed.
 
-Sánchez Canales et al. (2025) estimate supply curves from residual
-load in the same way. Two models of g are available, each constrained
+Sánchez Canales et al. (2025, arXiv:2511.23068) estimate the price as a
+monotone piecewise-linear function of residual load, one curve per
+supply regime, and find the regimes by segmenting the time series (see
+:mod:`batsim.estimators.regimes`); this estimator does the same. It
+departs from the paper in three ways that should improve it: load is
+measured with available rather than dispatched wind and solar, because
+South Australian wind and solar offer at negative prices and are
+curtailed by price, so dispatched output is itself an outcome of the
+battery's effect; the load curve has more breakpoints, so it can follow
+both the price floor and the scarcity end of the curve; and observed
+supply shifters (hour of day, neighbouring price, interconnector
+limits) enter as controls, shared across regimes. Two models of g are
+available, each constrained
 to move monotonically with load (rising for prices, falling for
 curtailment and negative prices):
 
 - trees (E2a): gradient-boosted trees (LightGBM; Ke et al., 2017,
   NeurIPS 30), which predict a constant beyond the range of the data
   they learn from;
-- spline (E2b): an additive model whose load term is piecewise linear, with
-  knots at the deciles of observed load and every segment's slope
-  constrained to the economic sign, continuing linearly beyond the
-  outermost knots. Hour-of-day effects and the other controls enter
-  linearly. Sánchez Canales et al. (2025) also use piecewise-linear
-  supply curves. The model is fitted by bounded least squares.
+- spline (E2b): an additive model whose load term is piecewise linear
+  in each regime, with knots at the deciles of the regime's observed
+  load and every segment's slope constrained to the economic sign,
+  continuing linearly beyond the outermost knots. Each regime has its
+  own level; hour-of-day effects and the other controls enter
+  linearly. The model is fitted by bounded least squares.
+
+The trees take the regime as a categorical input.
 
 Each model is fitted directly, as in the literature. Battery load
 responds to prices and to supply shocks the analyst cannot see, so
@@ -44,7 +58,8 @@ prediction without batteries.
 Following Abrell, Kosch and Rausch (2021), who check that the
 counterfactual is "well covered by the observed distribution", each
 estimate records the share of the outcome's hours whose load without
-batteries lies outside the range of observed load. Trees predict a
+batteries lies outside the range of observed load in their regime.
+Trees predict a
 constant beyond that range, so effects there are understated.
 
 Standard errors come from a moving-block bootstrap over whole days
@@ -72,15 +87,20 @@ from batsim.estimators.fitting import (
     segment_columns,
     spline_knots,
 )
+from batsim.estimators.regimes import supply_regimes
 from batsim.observe import AnalystData
 from batsim.outcomes import OUTCOMES, outcome_effects, outcome_hours
-from batsim.types import FloatArray, IntArray
+from batsim.types import BoolArray, FloatArray, IntArray
 
 HOURS_PER_DAY = 24
 TREES = "trees"
 SPLINE = "spline"
 
 Predictor = Callable[[FloatArray], FloatArray]
+
+REGIME_COLUMN = 5
+"""Column of the regime among the features: after load, the hour and
+three linear controls."""
 
 COMPONENT_SIGNS = (1, -1, -1)
 """Direction in which price, wind curtailment and solar curtailment
@@ -109,7 +129,9 @@ class BoostingSettings:
         Seed of the trees and the bootstrap.
     spline_knots : int
         Number of interior knots of the spline's load term, placed at
-        quantiles of observed load.
+        quantiles of each regime's observed load.
+    regime_min_days : int
+        Fewest days in a supply regime.
     """
 
     n_estimators: int
@@ -120,6 +142,7 @@ class BoostingSettings:
     bootstrap_block_days: int
     seed: int
     spline_knots: int
+    regime_min_days: int
 
 
 class MLCounterfactual:
@@ -175,12 +198,22 @@ class MLCounterfactual:
             data.demand_mw - data.wind_available_mw - data.solar_available_mw
         )
         load = residual - data.fleet_net_discharge_mw
+        hours = data.timestamps.astype(np.int64)
+        regime = supply_regimes(
+            data.price_aud_per_mwh,
+            load,
+            hours // HOURS_PER_DAY,
+            self.settings.regime_min_days,
+        )
+        # The regime is the last control; the model treats it as a
+        # category, not a number.
         controls = np.column_stack(
             [
-                data.timestamps.astype(np.int64) % HOURS_PER_DAY,
+                hours % HOURS_PER_DAY,
                 data.neighbour_price_aud_per_mwh,
                 data.import_limit_mw,
                 data.export_limit_mw,
+                regime,
             ]
         )
         components = np.column_stack(
@@ -210,7 +243,9 @@ class MLCounterfactual:
             )
             for _ in range(self.settings.bootstrap_replications)
         ]
-        outside = (residual < load.min()) | (residual > load.max())
+        low = np.array([load[regime == r].min() for r in regime])
+        high = np.array([load[regime == r].max() for r in regime])
+        outside = (residual < low) | (residual > high)
         return build_results(
             self.estimator_id,
             effects(np.arange(data.n_hours)),
@@ -259,7 +294,11 @@ class MLCounterfactual:
     def _fit(
         self, features: FloatArray, target: FloatArray, constraints: list[int]
     ) -> Predictor:
-        """Fit the model; the first feature is load, the second the hour."""
+        """Fit the model.
+
+        Features are load, the hour, the linear controls, the regime
+        and, with a control function, the first-stage residual.
+        """
         if self.model == SPLINE:
             return _fit_spline(
                 features, target, constraints[0], self.settings.spline_knots
@@ -285,7 +324,11 @@ class MLCounterfactual:
         }
         booster = lgb.train(
             params,
-            lgb.Dataset(features, label=target),
+            lgb.Dataset(
+                features,
+                label=target,
+                categorical_feature=[REGIME_COLUMN],
+            ),
             num_boost_round=settings.n_estimators,
         )
 
@@ -299,40 +342,55 @@ def _fit_spline(
     features: FloatArray, target: FloatArray, sign: int, n_knots: int
 ) -> Predictor:
     """Fit the monotone piecewise-linear additive model."""
-    knots = spline_knots(features[:, 0], n_knots)
-    design = _spline_design(features, knots)
-    n_load = len(knots) + 1
+    regime = features[:, REGIME_COLUMN].astype(np.int64)
+    knots = {
+        r: spline_knots(features[regime == r, 0], n_knots)
+        for r in np.unique(regime)
+    }
+    design, is_load = _spline_design(features, knots)
     lower = np.full(design.shape[1], -np.inf)
     upper = np.full(design.shape[1], np.inf)
     if sign > 0:
-        lower[-n_load:] = 0.0
+        lower[is_load] = 0.0
     elif sign < 0:
-        upper[-n_load:] = 0.0
+        upper[is_load] = 0.0
     coefficients = bounded_least_squares(design, target, lower, upper)
 
     def predict(new: FloatArray) -> FloatArray:
-        values: FloatArray = _spline_design(new, knots) @ coefficients
+        values: FloatArray = _spline_design(new, knots)[0] @ coefficients
         return values
 
     return predict
 
 
-def _spline_design(features: FloatArray, knots: FloatArray) -> FloatArray:
-    """Constant, hour dummies, linear controls and load segments.
+def _spline_design(
+    features: FloatArray, knots: dict[int, FloatArray]
+) -> tuple[FloatArray, BoolArray]:
+    """Regime levels, hour dummies, linear controls and load segments.
 
-    Each load column measures how far load runs through one segment
-    between knots, so its coefficient is the slope in that segment;
+    Each regime has its own level and its own load segments. Each load
+    column measures how far load runs through one segment between that
+    regime's knots, so its coefficient is the slope in that segment;
     the first and last segments extend without limit.
+
+    Returns
+    -------
+    design : numpy.ndarray of float
+        One row per hour.
+    is_load : numpy.ndarray of bool
+        Which columns are load segments.
     """
     load = features[:, 0]
     hour = features[:, 1].astype(np.int64)
+    regime = features[:, REGIME_COLUMN].astype(np.int64)
     dummies = (hour[:, None] == np.arange(1, HOURS_PER_DAY)).astype(float)
-    design: FloatArray = np.column_stack(
-        [
-            np.ones(len(load)),
-            dummies,
-            features[:, 2:],
-            segment_columns(load, knots),
-        ]
-    )
-    return design
+    linear = np.delete(features, [0, 1, REGIME_COLUMN], axis=1)
+    levels = np.column_stack([regime == r for r in knots]).astype(float)
+    segments = [
+        segment_columns(load, regime_knots) * (regime == r)[:, None]
+        for r, regime_knots in knots.items()
+    ]
+    design: FloatArray = np.column_stack([levels, dummies, linear, *segments])
+    n_load = sum(part.shape[1] for part in segments)
+    is_load: BoolArray = np.arange(design.shape[1]) >= design.shape[1] - n_load
+    return design, is_load

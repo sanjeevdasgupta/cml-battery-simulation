@@ -481,6 +481,8 @@ class MLCounterfactualConfig:
         Seed of the trees and the bootstrap.
     spline_knots : int
         Number of interior knots of the spline variant's load term.
+    regime_min_days : int
+        Fewest days in a supply regime.
     """
 
     n_estimators: int
@@ -491,6 +493,7 @@ class MLCounterfactualConfig:
     bootstrap_block_days: int
     seed: int
     spline_knots: int
+    regime_min_days: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -500,7 +503,15 @@ class SupplyStackConfig:
     Attributes
     ----------
     knots : int
-        Number of interior knots of each learned supply relation.
+        Number of interior knots of the curtailment and import
+        relations.
+    window_days : int
+        Days each day's thermal curve is fitted on.
+    window_knots : int
+        Number of interior knots of each day's thermal curve.
+    shock : str
+        ``"capacity"`` or ``"price"``: how thermal supply shocks are
+        kept when clearing without batteries.
     bootstrap_replications : int
         Number of moving-block bootstrap resamples.
     bootstrap_block_days : int
@@ -510,6 +521,9 @@ class SupplyStackConfig:
     """
 
     knots: int
+    window_days: int
+    window_knots: int
+    shock: str
     bootstrap_replications: int
     bootstrap_block_days: int
     seed: int
@@ -720,6 +734,9 @@ class SimConfig:
         stack = self.estimators.supply_stack
         _require(
             stack.knots >= 1
+            and stack.window_days >= 1
+            and stack.window_knots >= 1
+            and stack.shock in ("capacity", "price")
             and stack.bootstrap_replications >= 2
             and 1 <= stack.bootstrap_block_days <= self.simulation.n_days,
             "invalid estimators.supply_stack settings",
@@ -739,7 +756,8 @@ class SimConfig:
             and ml.learning_rate > 0
             and ml.bootstrap_replications >= 2
             and 1 <= ml.bootstrap_block_days <= self.simulation.n_days
-            and ml.spline_knots >= 1,
+            and ml.spline_knots >= 1
+            and 1 <= ml.regime_min_days <= self.simulation.n_days,
             "invalid estimators.ml_counterfactual settings",
         )
         _require(

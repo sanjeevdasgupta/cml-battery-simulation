@@ -184,6 +184,7 @@ FAST_BOOSTING = BoostingSettings(
     bootstrap_block_days=7,
     seed=1,
     spline_knots=9,
+    regime_min_days=7,
 )
 
 
@@ -311,7 +312,13 @@ def test_spline_extrapolates_linearly_beyond_the_data() -> None:
 
 
 FAST_STACK = SupplyStackSettings(
-    knots=9, bootstrap_replications=5, bootstrap_block_days=7, seed=1
+    knots=9,
+    window_days=7,
+    window_knots=4,
+    shock="price",
+    bootstrap_replications=5,
+    bootstrap_block_days=7,
+    seed=1,
 )
 
 

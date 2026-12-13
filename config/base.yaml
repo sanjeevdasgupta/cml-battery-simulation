@@ -300,18 +300,28 @@ estimators:
     bootstrap_block_days: 7
     seed: 20261209
     # E2b: interior knots of the monotone piecewise-linear load term,
-    # at the deciles of observed load.
+    # at the deciles of each supply regime's observed load.
     spline_knots: 9
+    # Supply regimes (Sanchez Canales et al., 2025, arXiv:2511.23068):
+    # contiguous periods of whole days, found by PELT segmentation on
+    # how well one curve fits the price, each with its own load curve.
+    # At least a week each, so every regime has enough hours.
+    regime_min_days: 7
   supply_stack:
-    # Estimators E3a and E3b: the price as a function of thermal output
-    # (with a shift per day, each hour's residual kept; E3b also shifts
-    # it with committed capacity), the shares of wind and of solar
-    # dispatched as functions of price, and net imports as a
-    # function of the price gap to the neighbour are each learned as a
-    # monotone piecewise-linear spline with knots at deciles; then the
-    # market is cleared again without batteries (after Butters, Dorsey
-    # and Gowrisankaran, 2025, Econometrica 93(3), 891-927).
+    # Estimators E3a and E3b, adapted from Butters, Dorsey and
+    # Gowrisankaran (2025, Econometrica 93(3), 891-927, Section 3.2):
+    # the price as a non-decreasing spline in thermal output, one curve
+    # per day fitted on that day and the six before it, shifted by last
+    # hour's output (ramping) and, in E3b, by committed capacity; each
+    # hour's supply shock is kept as a sideways (capacity) or price
+    # shift. The shares of wind and of solar dispatched as functions of
+    # price and net imports as a function of the price gap to the
+    # neighbour are monotone splines with knots at deciles; then the
+    # market is cleared again without batteries.
     knots: 9
+    window_days: 7
+    window_knots: 4
+    shock: price
     bootstrap_replications: 30
     bootstrap_block_days: 7
     seed: 20261209

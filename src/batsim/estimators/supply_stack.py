@@ -2,52 +2,50 @@
 
 Rather than learning the price from total load, the supply of each
 group of participants is learned from public market outcomes, and the
-market is cleared again with battery load removed. This follows
-Butters, Dorsey and Gowrisankaran (2025, Econometrica 93(3), 891-927),
+market is cleared again with battery load removed. This is adapted
+from Butters, Dorsey and Gowrisankaran (2025, Econometrica 93(3), 891-927),
 who estimate "a supply relationship for dispatchable generators" with
 day-specific parameters that capture "generator outages, transmission
 congestion, and changes in fuel prices", assumed "invariant to
-installed battery capacity".
+installed battery capacity" (their Assumption 1).
 
-Three supply relations are learned, each monotone:
+Three supply relations are learned:
 
-- the price as a function of thermal output, plus a shift for each
-  day, as in Butters et al. Each hour's residual (the observed price
-  minus the fitted one) is kept when clearing without batteries, so
-  hourly supply shocks carry over to the counterfactual, as Butters et
-  al. keep their supply unobservable. Inverting the curve gives the
-  thermal output offered at any price in that hour;
+- thermal supply, with three features of Butters et al.: a curve for
+  each day fitted on a rolling week, a ramping term through which
+  more output last hour shifts the curve towards more output, and an
+  hourly supply shock backed out from the observed price and kept
+  when clearing without batteries (by default as a shift in price).
+  Each day's curve is a non-decreasing piecewise-linear spline in
+  thermal output rather than their functional form (see
+  :mod:`batsim.estimators.thermal_supply`);
 - the shares of available wind and of available solar output
-  dispatched, each as a function of price (curtailment);
+  dispatched, each as a function of price (curtailment), which Butters
+  et al. do not model;
 - net imports as a function of the gap between the region's price and
   the neighbour's, learned from hours in which the interconnector is
   not at a limit and capped at the published limits.
 
-Each is a piecewise-linear spline with knots at quantiles of its
-input and every segment's slope constrained to be non-negative,
-fitted by bounded least squares. In every hour, the price is the one
-at which the three together supply demand net of battery operation,
-found by bisection between the price floor and cap. The fleet's effect
-on each outcome is its value on the market cleared with the observed
-battery operation minus its value on the market cleared without it.
-Clearing with only some batteries removed, or their output scaled,
-estimates the direct effect of a group or of a proportional change in
-the fleet's operation, from the same learned stack.
+The curtailment and import relations are piecewise-linear splines with
+knots at quantiles of their input and non-negative slopes, fitted by
+bounded least squares. In every hour, the price is the one at which the
+three together supply demand net of battery operation, found by
+bisection between the price floor and cap. Because thermal supply
+depends on last hour's output, which changes without batteries too, the
+hours are cleared again with the new outputs as lags until the lags
+settle. The fleet's effect on each outcome is its value on the market
+cleared with the observed battery operation minus its value on the
+market cleared without it. Clearing with only some batteries removed, or
+their output scaled, estimates the direct effect of a group or of a
+proportional change in the fleet's operation, from the same learned
+stack.
 
-Thermal offers also move with commitment: firms that commit more units
-offer more capacity, which moves the curve sideways, so a single
-learned curve mixes moves along it with shifts of it. Butters et al.
-write the price in terms of spare capacity, capacity minus dispatchable
-output. The plain variant (E3a) leaves this out; the commit variant
-(E3b) lets the price depend on
-thermal output minus a multiple of committed thermal capacity, each
-measured from its average; the multiple is estimated between 0 and 2
-(1 is Butters et al.'s spare-capacity form). Committed capacity is the
-registered capacity of thermal units generating, which can be built
-from published unit output (AEMO dispatch, ENTSO-E generation per unit,
-EPA hourly emissions data). Commitment without batteries is not
-observed, so it is held as observed and the estimate targets the
-short-run effect.
+The commitment variant (E3b) adds committed capacity, the registered
+capacity of thermal units generating, which can be built from
+published unit output (AEMO dispatch, ENTSO-E generation per unit, EPA
+hourly emissions data), as a further sideways shift of the thermal
+curve. Commitment without batteries is not observed, so it is
+held as observed and the estimate targets the short-run effect.
 
 Standard errors come from a moving-block bootstrap over whole days.
 """
@@ -59,7 +57,6 @@ import time
 from collections.abc import Callable, Mapping
 
 import numpy as np
-from scipy import optimize
 
 from batsim.estimators.base import (
     FLEET_REMOVED,
@@ -75,9 +72,13 @@ from batsim.estimators.fitting import (
     segment_columns,
     spline_knots,
 )
+from batsim.estimators.thermal_supply import (
+    ThermalSupply,
+    fit_thermal_supply,
+)
 from batsim.observe import AnalystData
 from batsim.outcomes import MarketPath, outcome_effects
-from batsim.types import FloatArray, IntArray
+from batsim.types import BoolArray, FloatArray, IntArray
 
 HOURS_PER_DAY = 24
 COMMIT = "commit"
@@ -87,14 +88,10 @@ MIN_AVAILABLE_MW = 1.0
 """Hours with less wind (or solar) available are left out of the
 curtailment fit for wind (or solar), MW."""
 BISECTION_STEPS = 60
-MAX_CAPACITY_RESPONSE = 2.0
-"""Largest multiple of committed capacity the curve may shift by."""
-CAPACITY_RESPONSE_TOLERANCE = 0.01
-THERMAL_GRID_POINTS = 4001
-THERMAL_GRID_REACH = 2.0
-"""The learned thermal curve is inverted on a grid reaching this many
-times the observed range above the highest observation (and once that
-range below the lowest); it extends linearly beyond the data."""
+LAG_ITERATIONS = 30
+"""Most rounds of clearing again with updated lagged thermal output."""
+LAG_TOLERANCE_MW = 0.5
+"""Lagged output counts as settled once no hour's moves by more, MW."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,7 +101,15 @@ class SupplyStackSettings:
     Attributes
     ----------
     knots : int
-        Number of interior knots of each supply spline.
+        Number of interior knots of the curtailment and import splines.
+    window_days : int
+        Days each day's thermal curve is fitted on: that day and the
+        ones before it.
+    window_knots : int
+        Number of interior knots of each day's thermal curve.
+    shock : str
+        How each hour's thermal supply shock is kept: ``"capacity"``
+        (a sideways shift) or ``"price"`` (a shift in price).
     bootstrap_replications : int
         Number of bootstrap resamples for the standard error.
     bootstrap_block_days : int
@@ -114,6 +119,9 @@ class SupplyStackSettings:
     """
 
     knots: int
+    window_days: int
+    window_knots: int
+    shock: str
     bootstrap_replications: int
     bootstrap_block_days: int
     seed: int
@@ -123,7 +131,7 @@ class SupplyStackSettings:
 class _Stack:
     """Learned supply of thermal, wind and solar, and imports."""
 
-    thermal: Callable[[FloatArray], FloatArray]
+    thermal: ThermalSupply
     wind_share: Callable[[FloatArray], FloatArray]
     solar_share: Callable[[FloatArray], FloatArray]
     net_imports: Callable[[FloatArray], FloatArray]
@@ -139,8 +147,8 @@ class SupplyStack:
     confidence_level : float
         Coverage of the confidence interval, between 0 and 1.
     shifter : str, optional
-        ``"commit"`` to shift the thermal curve with committed
-        capacity (E3b); none by default (E3a).
+        ``"commit"`` to measure thermal capacity by committed capacity
+        (E3b); by default capacity follows last hour's output (E3a).
     """
 
     def __init__(
@@ -243,15 +251,16 @@ class SupplyStack:
         export_limit = data.export_limit_mw[rows]
         caps = data.price_cap_aud_per_mwh[rows]
         floor = data.price_floor_aud_per_mwh
+        observed_lag, follows = _lags(data, rows)
 
-        def supply(price: FloatArray) -> FloatArray:
+        def supply(price: FloatArray, lag: FloatArray) -> FloatArray:
             imports = np.clip(
                 stack.net_imports(price - neighbour),
                 -export_limit,
                 import_limit,
             )
             offered: FloatArray = (
-                stack.thermal(price)
+                stack.thermal.offered(price, lag)
                 + wind * stack.wind_share(price)
                 + solar * stack.solar_share(price)
                 + imports
@@ -259,10 +268,22 @@ class SupplyStack:
             return offered
 
         def cleared(factors: FloatArray) -> MarketPath:
-            """Market cleared with each battery's output scaled."""
-            price = _clearing_price(
-                supply, demand - battery @ factors, floor, caps
-            )
+            """Market cleared with each battery's output scaled.
+
+            Each hour's lag is the thermal output just cleared in the
+            hour before; the first hour of each run of consecutive
+            hours keeps its observed lag.
+            """
+            net_demand = demand - battery @ factors
+            lag = observed_lag
+            for _ in range(LAG_ITERATIONS if stack.thermal.uses_lag else 1):
+                price = _clearing_price(supply, lag, net_demand, floor, caps)
+                output = stack.thermal.offered(price, lag)
+                new_lag = observed_lag.copy()
+                new_lag[1:][follows] = output[:-1][follows]
+                if np.max(np.abs(new_lag - lag)) < LAG_TOLERANCE_MW:
+                    break
+                lag = new_lag
             return dataclasses.replace(
                 observed,
                 price_aud_per_mwh=price,
@@ -289,41 +310,19 @@ class SupplyStack:
         """
         knots = self.settings.knots
         price = data.price_aud_per_mwh[rows]
-        output = data.thermal_dispatch_mw[rows]
-        _, day_index = np.unique(rows // HOURS_PER_DAY, return_inverse=True)
-        shifts = (day_index[:, None] == np.arange(day_index.max() + 1)).astype(
-            float
+        lag, _ = _lags(data, rows)
+        thermal = fit_thermal_supply(
+            price,
+            data.thermal_dispatch_mw[rows],
+            lag,
+            rows // HOURS_PER_DAY,
+            self.settings.window_days,
+            self.settings.window_knots,
+            self.settings.shock,
+            committed=data.thermal_committed_mw[rows]
+            if self.shifter == COMMIT
+            else None,
         )
-        committed = data.thermal_committed_mw[rows]
-        committed = committed - committed.mean()
-        capacity = 0.0
-        if self.shifter == COMMIT:
-            capacity = _capacity_response(
-                output, price, committed, knots, shifts
-            )
-        # Committed capacity moves the curve sideways: the price depends
-        # on output net of the extra capacity offered.
-        extra = capacity * committed
-        position = output - extra
-        price_fit = _MonotoneSpline.fit(position, price, knots, shifts)
-        # Day shift and residual: the hour's price minus the curve.
-        offset = price - price_fit.curve(position)
-        span = float(position.max() - position.min()) or 1.0
-        grid = np.linspace(
-            float(position.min()) - span,
-            float(position.max()) + THERMAL_GRID_REACH * span,
-            THERMAL_GRID_POINTS,
-        )
-        # A tiny rise keeps the curve strictly increasing to invert it.
-        curve = price_fit.curve(grid) + 1e-9 * np.arange(len(grid))
-        # Thermal output cannot fall below zero (nor below the lowest
-        # observation, just under it, so that hour can still clear).
-        lowest = min(0.0, float(output.min()) - 1.0)
-
-        def thermal(new_price: FloatArray) -> FloatArray:
-            along: FloatArray = np.interp(new_price - offset, curve, grid)
-            total: FloatArray = np.maximum(along + extra, lowest)
-            return total
 
         wind_share = _dispatched_share(
             price,
@@ -378,32 +377,23 @@ def _dispatched_share(
     return share
 
 
-def _capacity_response(
-    output: FloatArray,
-    price: FloatArray,
-    committed: FloatArray,
-    knots: int,
-    shifts: FloatArray,
-) -> float:
-    """Sideways shift of the thermal curve per MW of committed capacity.
+def _lags(data: AnalystData, rows: IntArray) -> tuple[FloatArray, BoolArray]:
+    """Observed thermal output of the hour before each of ``rows``.
 
-    The value that fits the observed prices best, between 0 and
-    ``MAX_CAPACITY_RESPONSE``.
+    Returns
+    -------
+    lag : numpy.ndarray of float
+        The observed output of the hour before (the hour's own output
+        for the first hour of the period), MW.
+    follows : numpy.ndarray of bool
+        For each row after the first, whether it is the hour right
+        after the previous row (false at the seams of resampled
+        blocks).
     """
-
-    def misfit(response: float) -> float:
-        position = output - response * committed
-        fit = _MonotoneSpline.fit(position, price, knots, shifts)
-        residual = price - fit.predict(position, shifts)
-        return float(residual @ residual)
-
-    result = optimize.minimize_scalar(
-        misfit,
-        bounds=(0.0, MAX_CAPACITY_RESPONSE),
-        method="bounded",
-        options={"xatol": CAPACITY_RESPONSE_TOLERANCE},
-    )
-    return float(result.x)
+    output = data.thermal_dispatch_mw
+    lag: FloatArray = output[np.maximum(rows - 1, 0)].astype(np.float64)
+    follows: BoolArray = np.diff(rows) == 1
+    return lag, follows
 
 
 @dataclasses.dataclass(frozen=True)
@@ -437,16 +427,6 @@ class _MonotoneSpline:
         upper = np.full(design.shape[1], np.inf)
         return cls(knots, bounded_least_squares(design, y, lower, upper))
 
-    def curve(self, x: FloatArray) -> FloatArray:
-        """Evaluate the piecewise-linear part only, without shifts."""
-        if self.flat_only:
-            return np.zeros(len(x))
-        n_segments = len(self.knots) + 1
-        values: FloatArray = (
-            segment_columns(x, self.knots) @ self.coefficients[-n_segments:]
-        )
-        return values
-
     def predict(self, x: FloatArray, shifts: FloatArray) -> FloatArray:
         """Evaluate at ``x`` with the given shift columns."""
         if self.flat_only:
@@ -459,12 +439,15 @@ class _MonotoneSpline:
 
 
 def _clearing_price(
-    supply: Callable[[FloatArray], FloatArray],
+    supply: Callable[[FloatArray, FloatArray], FloatArray],
+    lag: FloatArray,
     demand: FloatArray,
     floor: float,
     caps: FloatArray,
 ) -> FloatArray:
     """Price at which non-decreasing supply meets demand, by bisection.
+
+    Supply is given each hour's price and last hour's thermal output.
 
     Where supply exceeds demand even at the floor, the price is the
     floor; where it falls short even at the cap, the cap.
@@ -473,7 +456,7 @@ def _clearing_price(
     high = np.asarray(caps, dtype=np.float64).copy()
     for _ in range(BISECTION_STEPS):
         middle = 0.5 * (low + high)
-        short = supply(middle) < demand
+        short = supply(middle, lag) < demand
         low = np.where(short, middle, low)
         high = np.where(short, high, middle)
     price: FloatArray = 0.5 * (low + high)
