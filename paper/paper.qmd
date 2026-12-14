@@ -39,62 +39,116 @@ from IPython.display import Markdown
 RESULTS = Path("../results")
 RUN = "base"
 FIGURES = RESULTS / "figures" / "paper"
+
+# Short-run results of every scenario, for the numbers quoted in the text
+SCENARIOS = ["S0", "S1", "S1b", "S2", "S3", "S4", "S5", "S6"]
+OBSERVATIONAL = [
+    "naive_regression",
+    "ml_counterfactual",
+    "spline_counterfactual",
+    "supply_stack",
+    "supply_stack_commit",
+]
+SUPPLY_STACK = ["supply_stack", "supply_stack_commit"]
+short_run = (
+    pd.concat(
+        pd.read_csv(RESULTS / f"{RUN}_{scenario}_summary.csv").assign(
+            scenario=scenario
+        )
+        for scenario in SCENARIOS
+    )
+    .query("horizon == 'short_run'")
+    .assign(
+        # MCSE of the relative bias, in percentage points
+        relative_mcse=lambda d: 100 * d.bias_mcse / d.mean_true_effect.abs(),
+        z=lambda d: d.bias / d.bias_mcse,
+    )
+)
+
+
+def rows(estimators: list[str], outcome: str) -> pd.DataFrame:
+    return short_run[
+        short_run.estimator.isin(estimators) & (short_run.outcome == outcome)
+    ]
+
+
+def max_mcse(estimators: list[str], outcome: str) -> str:
+    return f"{rows(estimators, outcome).relative_mcse.max():.0f}"
+
+
+def max_z(estimators: list[str], outcomes: list[str]) -> str:
+    z = short_run[
+        short_run.estimator.isin(estimators) & short_run.outcome.isin(outcomes)
+    ].z
+    return f"{z.abs().max():.1f}"
+
+
+def cell(estimator: str, outcome: str, scenario: str) -> pd.Series:
+    return rows([estimator], outcome).set_index("scenario").loc[scenario]
+
+
+def within_two_mcse(estimators: list[str], outcome: str) -> str:
+    near = rows(estimators, outcome).query("abs(z) < 2").scenario.unique()
+    return " and ".join(near)
 ```
 
 # Introduction
 
-Integration of renewable energy into electricity markets is key to reducing our reliance on fossil fuels and to decarbonize our energy system. However, renewable energy sources such as wind and solar face a key barrier to integration -- variability. Their availability is weather dependent, which can change quickly, and there are also periods in the day when they are not available at all, for example, solar at night. As a result, unless electricity consumption and grids themselves become more flexible to deal with variability, the effectiveness of renewable energy to dislodge fossil fuel sources such as coal and gas will always be limited. One major solution to this challenge is batteries. Batteries can store excess energy generated during periods when supply exceeds demand and can then discharge this excess energy during periods when renewable energy cannot produce enough to meet demand, thus shifting energy generation across periods.
+Batteries are key to integrating renewable energy into our energy system. Renewable energy sources such as wind and solar face a key barrier to integration -- weather- and time-dependent variability. As a result, unless electricity grids become more flexible in dealing with variability, the ability of renewable energy to dislodge fossil fuel sources such as coal and gas will remain limited. Batteries can store excess renewable energy generated during periods when supply exceeds demand and can then discharge this excess energy during periods when renewable energy cannot produce enough to meet demand, thus shifting energy generation across periods.
 
-Batteries can help deal with several specific challenges that integration of renewable energy faces. The first is curtailment, which happens when renewable energy sources can produce more in a period than there is demand (or the amount that the grid can carry), and this excess production is curtailed. The second is the impact of renewables on prices. As per the merit order effect, the production of renewable energy decreases the overall price of electricity [@sensfuss2008]. While on the surface this may be good for consumers, it creates several challenges due to the increased price variability. Periods where renewable energy produces in excess -- such as midday -- see negative prices, while periods where renewable energy produces less -- such as evenings -- see very high prices. Because periods with more renewable energy see low prices -- encapsulated by the "capture rate" of renewable energy, i.e. the effective price wind and solar see [@hirth2013] -- returns made by renewable plants go down, making further investments in renewable energy unattractive. Batteries can help mitigate this challenge by their ability to store and shift energy across periods.
+Batteries can help deal with several specific challenges that integration of renewable energy faces. The first is curtailment, which happens when renewable energy sources can produce more in a period than there is demand, and this excess production is curtailed. The second is the impact of renewables on prices. As per the merit order effect, the production of renewable energy decreases the overall price of electricity in certain periods [@sensfuss2008]. Periods where renewable energy produces in excess -- such as midday -- see negative prices, while periods where renewable energy produces less -- such as evenings -- see very high prices. Because periods with more renewable energy see low prices -- encapsulated by the "capture rate" of renewable energy, i.e. the effective price wind and solar see [@hirth2013] -- returns made by renewable plants go down, making further investments in renewable energy unattractive. Batteries can help mitigate this challenge by their ability to store and shift energy across periods.
 
-The precise impact of battery storage on aspects such as curtailment, capture rates and returns made by renewable energy have been estimated via simulations several times [e.g., @butters2025]. However, actual causal estimation of real-life battery dispatch has not been common. This is due to several reasons. Firstly, batteries are still relatively new on the grid and while their presence has been growing, there has not been a substantial amount of data available until recently to do causal estimation. Secondly, there are several methodological challenges. Batteries respond to prices but then also set prices in turn by their behavior, so observational estimates of their effects face the challenge of simultaneity. In addition, batteries interfere with each other in the sense of @hudgens2008: one battery's dispatch changes the prices every other battery responds to, so isolating the impact of one battery or a specific quantity of dispatch is not trivial.
+Causal estimates of the effects of real-life battery dispatch remain rare, although the impact of battery storage on curtailment, capture rates and returns made by renewable energy has been estimated via simulations [e.g., @butters2025]. This is due to several reasons. Firstly, batteries are still relatively new on the grid and empirical data for causal estimation has only recently become available. Secondly, there are several methodological challenges. Batteries respond to prices but also set prices in turn by their behavior, so observational estimates of their effects face the challenge of simultaneity. In addition, batteries exhibit interference as conceptualized by @hudgens2008 -- one battery's dispatch changes the prices every other battery responds to, so isolating the impact of one battery or a specific quantity of dispatch is not trivial.
 
-This paper aims to test out possible estimators that can be used to measure the causal impact of batteries from real-world data. It sets up a simulation of battery dispatch based on real-world data from the South Australian market. It then tests several estimators on the simulated data to see which ones are closest to measuring the actual causal effect. It also looks at different types of effects that can be measured, including estimands under interference, to assess what can realistically be measured from observational data and what may have to continue relying on simulations. The rest of the paper is structured using the ADEMP framework from @morris2019.
+Which effect to measure also matters for policy. The effect of the whole battery fleet on today's market is the most direct to estimate, since the market with batteries is observed and only the market without them has to be reconstructed. This effect is, however, specific to the current fleet. Decisions on new storage and on renewable support schemes depend instead on the marginal effect, for example, what the next 100 MW of storage would add. The marginal effect is much harder to measure, because it refers to a fleet that does not exist yet and, through interference, every existing battery would change its operation around the new storage.
+
+This paper tests possible estimators for both effects. It sets up a simulation of battery dispatch based on real-world data from the South Australian market and tests several estimators on the simulated data to see which ones come closest to the true fleet effect and whether observable proxies can bound the marginal effect. The effects of individual battery groups under interference are also analyzed and presented in Appendix 3. The rest of the paper is structured using the ADEMP framework from @morris2019.
 
 # Aims
 
-The simulation aims to look at three major questions:
+The simulation aims to answer two questions:
 
-1. Which estimators recover the battery fleet's effect on renewable integration from observational data? How far off are the others?
-2. How does the estimators' bias change as the simulated market becomes more realistic?
-3. What can the estimators identify via observational data beyond the whole fleet's impact? Can they estimate the effect of one set of batteries when others interfere? Can they estimate the impact of adding the next 100 MW of storage?
+1. Which estimators recover the battery fleet's effect on renewable integration from observational data, and how does their bias change as the simulated market becomes more realistic?
+2. Can the marginal value of storage, the effect of adding the next 100 MW, be measured from observational data, and if not, can observable proxies bound it?
 
 # Data-Generating Mechanism
 
 The analysis uses Monte Carlo replications of a simulated version of the South Australian electricity market across several market scenarios (to represent increasingly "realistic" markets). The primary underlying mechanism for the simulation is market clearing and is briefly shown in @fig-schematic:
 
-![Batteries move the clearing price in both directions. At midday, charging adds to demand and raises the price; in the evening, discharging adds supply and lowers it. Every estimator has to reconstruct the price without these shifts.](../results/figures/paper/base_fig0_bidding_schematic.png){#fig-schematic width="100%"}
+![Batteries move the clearing price in both directions. At midday, charging adds to demand and raises the price, while in the evening, discharging adds supply and lowers it. Every estimator has to reconstruct the price without these shifts for the counterfactual.](../results/figures/paper/base_fig0_bidding_schematic.png){#fig-schematic width="100%"}
 
-Every participant in the market -- grouped into solar, wind, batteries and thermal units (gas, coal etc.) -- submits bids for every hour priced at different values that form part of the supply curve. For every hour $t$, the market clears at the minimum price where the supply from other sources $S_t(p)$ plus the battery discharge $d_t$ is greater than or equal to the demand $D_t$ plus the battery charge $c_t$:
+Every participant in the market submits bids for every hour priced at different values that form part of the supply curve. For every hour $t$, the market clears at the minimum price where the supply from other sources $S_t(p)$ plus the battery discharge $d_t$ is greater than or equal to the demand $D_t$ plus the battery charge $c_t$:
 
 $$
 p_{t} = \min\{\, p : S_{t}(p) + d_{t} \geq D_{t} + c_{t} \,\}
 $$ {#eq-clearing}
 
-The bidding behavior of each unit and the rest of the market inputs have been calibrated to real observed data from the South Australian market between August 2024 and July 2026. The batteries are grouped into three types of units as per the observation data -- up to 1.5 hours, 1.5 to 3 hours and more than 3 hours of storage capacity. These batteries are run in the simulation on a competitive-equilibrium linear program [@butters2025; @hirth2026] on a rolling 48-hour horizon to maximize profits, with the first 24 hours of operation committed before the optimization program runs again. Because this is a competitive equilibrium, the fleet acts as a price-taker and the simulation leaves out any market power batteries may have. $b$ is the fleet's operation over the simulated period, with its hourly charging $c_t$ and discharging $d_t$.
+The simulation is calibrated to real observed data from the South Australian market between August 2024 and July 2026, both for the bidding behavior of each unit and for the rest of the market inputs, including the types of battery units.
 
-The scenarios in @tbl-scenarios are tested in the simulation against each estimator, with key statistics summarizing the differences between the simulations and the real observed data available in Appendix 1. Every scenario understates the observed capture prices and mean curtailment, so the size of the simulated effects should not be read as the size of the effects in the real market. What the simulation tests is how close each estimator gets to the truth of the market it is applied to.
+The batteries operate as a price-taking fleet that maximizes profits. They are run on a competitive-equilibrium linear program [@butters2025; @hirth2026] on a rolling 48-hour horizon, with the first 24 hours of operation committed before the optimization program runs again. Because this is a competitive equilibrium, the simulation leaves out any market power batteries may have.
+
+The scenarios in @tbl-scenarios make the simulated market increasingly realistic, but every scenario still understates the observed capture prices and mean curtailment (Appendix 1). The simulation can test how close each estimator gets to the truth of the market it is applied to, but the size of the simulated effects should not be read as the size of the effects in the real market.
 
 | Scenario ID | Scenario Name | Description |
 |:--|:--|:--|
 | S0 | Baseline | A baseline market simulation with the calibrated behavior of bidding units and the market clearing optimization |
-| S1 | Thermal outages | Baseline + addition of calibrated outages of thermal power plants to shift supply curve |
+| S1 | Thermal outages | Baseline + addition of calibrated outages of thermal power plants to shift the supply curve |
 | S1b | Price shocks | Baseline + addition of random price shocks, estimated as residuals between baseline price predictions and real observed prices |
-| S2 | Thermal offer response | Baseline + thermal bidding behavior adapted to presence of batteries (i.e. bidding behavior is different depending on whether batteries are present or not) |
-| S3 | Reserve markets | Baseline + reserve markets added as additional source of revenue that batteries need to consider in their own optimization |
+| S2 | Thermal offer response | Baseline + thermal bidding behavior adapted to the presence of batteries (i.e. bidding behavior is different depending on whether batteries are present or not) |
+| S3 | Reserve markets | Baseline + reserve markets added as an additional source of revenue that batteries need to consider in their own optimization |
 | S4 | Real forecasts | Baseline + batteries optimizing to forecasted rather than observed data |
 | S5 | Steeper supply curve | Baseline + supply curve slope increases at a steeper rate |
 | S6 | Closest to real market | Baseline + S1 + S1b + S2 + S3 + S4 to be closest to the real market |
 
 : Simulated market scenarios {#tbl-scenarios tbl-colwidths="[12,22,66]"}
 
-Each replication draws 90 consecutive days of historical South Australian market data for demand, wind and solar availability, and neighboring price, with each day sampled within 15 days of the same calendar date to ensure realistic market behavior. Bids are then placed based on these exogenous variables based on calibrated bidding behavior of the different actors. 100 replications are done for each of the scenarios listed above for each estimator.
+Each replication draws 90 consecutive days of historical South Australian market data for demand, wind and solar availability, and neighboring zone price, with each day sampled within 15 days of the same calendar date to ensure realistic market behavior. Bids are then placed on these exogenous variables following the calibrated bidding behavior of the different actors. Each scenario is run for 100 replications, and every estimator is applied to the same replications.
 
 # Estimands
 
-Seven estimands are used to assess the three aims of the simulation. The group direct and total effects follow @hudgens2008. Every estimand is computed in each replication and averaged over replications.
+Five estimands are used to assess the two aims of the simulation. Every estimand is computed in each replication and averaged over replications. The group direct and total effects under interference [@hudgens2008] are defined and analyzed in Appendix 3.
 
-Each outcome is written as $Y(b,O)$, its value on the market path produced by battery operation $b$ and the offers and bids $O$ of all other participants. The superscript $obs$ marks the observed market and $0$ a fleet that does not operate. For the group effects, $g$ indexes the three battery groups and $b_{-g}$ is the operation of the other groups. For the marginal effects, $K$ is the fleet's power capacity and $\Delta K$ the step between fleet sizes. $(b^{*}(K),O^{*}(K))$ is the battery operation and the offers when the market is simulated with a fleet of size $K$, so that all batteries re-plan and, where modelled, thermal offers respond, and $(b_{-g}^{*},O_{-g}^{*})$ is the same without group $g$.
+Each outcome is written as $Y(b,O)$, its value on the market path produced by battery operation $b$ and the offers and bids $O$ of all other participants. The superscript $obs$ marks the observed market and $0$ a fleet that does not operate. For the marginal effects, $K$ is the fleet's power capacity and $\Delta K$ the step between fleet sizes. $(b^{*}(K),O^{*}(K))$ is the battery operation and the offers when the market is simulated with a fleet of size $K$, so that all batteries re-plan and, where modeled, thermal offers respond.
 
 *Short-run fleet effect*: the whole battery fleet is removed while every other actor's behavior stays the same.
 
@@ -107,18 +161,6 @@ $$ {#eq-short-run}
 $$
 \tau^{LR} = Y\left( b^{obs},O\left( b^{obs} \right) \right) - Y\left( 0,O(0) \right)
 $$ {#eq-long-run}
-
-*Group direct effect*: group $g$ is removed while the other batteries and actors keep their plans.
-
-$$
-\tau_{g}^{D} = Y\left( b^{obs},O^{obs} \right) - Y\left( \left( 0,b_{-g}^{obs} \right),O^{obs} \right)
-$$ {#eq-group-direct}
-
-*Group total effect*: group $g$ is removed and the other actors, including the remaining batteries, re-plan and adapt.
-
-$$
-\tau_{g}^{T} = Y\left( b^{obs},O^{obs} \right) - Y\left( b_{-g}^{*},O_{-g}^{*} \right)
-$$ {#eq-group-total}
 
 *True marginal effect*: the effect of adding storage, per 100 MW, when everyone adapts.
 
@@ -142,15 +184,15 @@ Several outcome measures are used for the estimands. These include: (i) the sola
 
 # Methods
 
-Several estimators are tested against each scenario for each estimand. These are taken or adapted from existing literature that covers battery simulations as well as other experimental research design. Every observational estimator builds the market path without batteries in different ways, hour by hour, and computes the outcomes for each estimand on both paths. They differ primarily in terms of how they reconstruct the counterfactual price shown in @fig-schematic. @tbl-estimators summarizes the estimators, and Appendix 2 describes each one in more detail.
+The estimators differ primarily in how they reconstruct the counterfactual price without batteries shown in @fig-schematic. They are taken or adapted from existing literature that covers battery simulations as well as experimental research design, and each is tested against each scenario for each estimand. Every observational estimator builds the market path without batteries in its own way, hour by hour, and computes the outcomes for each estimand on both paths. @tbl-estimators summarizes the estimators, and Appendix 2 describes each one in more detail.
 
 | Estimator ID | Estimator Name | Description and Source |
 |:--|:--|:--|
-| E1 | Naïve regression | A simple fixed effects linear regression between the price and battery dispatch, controlling for residual demand and hour-of-day fixed effects. Assumes battery dispatch is unrelated to the error term, which simultaneity rules out. |
+| E1 | Naïve regression | A simple fixed effects linear regression of the price on battery dispatch, controlling for residual demand and hour-of-day fixed effects. Assumes battery dispatch is unrelated to the error term, which simultaneity rules out. |
 | E2a and E2b | Load-based machine learning | Learns the price as a function of the load other energy sources must meet and constructs the counterfactual as the predicted price at the load in each hour without battery dispatch. E2a uses gradient-boosted trees and E2b a monotone piecewise-linear spline. Assumes the price at a given load within a supply regime is the same with and without batteries. Adapted from @sanchezcanales2025. |
 | E3a and E3b | Learned supply stack | Learns each group's supply function (i.e. bidding behavior) separately from non-bid market data and constructs the counterfactual by re-clearing the market without batteries. E3a uses prices and outputs alone while E3b also uses the committed capacity of thermal units. Assumes the learned supply functions would also hold without batteries, including at loads outside the observed range. Adapted from @butters2025. |
-| E4 | Bid-based re-clearing | Uses the exact bidding data available and reclears the market by removing battery dispatch bids while keeping other bids constant to create the counterfactual. Assumes other participants would submit the same offers without batteries. Based on @karaduman2021. |
-| E5 | Switchback | The (infeasible) random experiment approach as a benchmark. The battery fleet is on or off in randomly assigned 24-hour blocks and the estimate is the difference between on and off blocks. Assumes the fleet's operation in one block does not carry over to the next. Based on @bojinov2023. |
+| E4 | Bid-based re-clearing | Uses the exact bidding data available and re-clears the market by removing battery dispatch bids while keeping other bids constant to create the counterfactual. Assumes other participants would submit the same offers without batteries. Based on @karaduman2021. |
+| E5 | Switchback | The (infeasible) randomized experiment as a benchmark. The battery fleet is on or off in randomly assigned 24-hour blocks and the estimate is the difference between on and off blocks. Assumes the fleet's operation in one block does not carry over to the next. Based on @bojinov2023. |
 
 : Estimators {#tbl-estimators tbl-colwidths="[13,22,65]"}
 
@@ -160,41 +202,45 @@ $$
 \widehat{\tau}^{SR} = Y\left( b^{obs},O^{obs} \right) - Y\left( \widehat{M}^{0} \right)
 $$ {#eq-estimate}
 
-The group and marginal estimates are calculated by removing or scaling only the batteries concerned. E5 instead compares the hours in which the fleet operates with those in which it does not. Settings of E2 and E3 that the source methods do not fix (for E2 the size of the trees and the shortest regime, for E3 the window each daily curve is fitted on, the number of knots and how the hourly supply shock is kept) were chosen by their error against the true effect on 20 further replications per scenario, whose seeds are not used in the evaluation (see the Supplementary Material). Their results are therefore a best case for each.
+E5 instead compares the hours in which the fleet operates with those in which it does not. The marginal estimates are calculated by removing or scaling the batteries' operation.
+
+The results of E2 and E3 are a best case for each, because the settings the source methods do not fix were chosen by their error against the true effect. This was done on 20 independent replications per scenario, whose seeds are not used in the final simulation (see the Supplementary Material).
 
 # Performance Measures
 
-Performance measures are taken from @morris2019 and are calculated across 100 replications for each estimator-scenario combination. These include bias, MCSE, relative bias (bias divided by the mean true effect), RMSE, coverage of the 95% intervals and mean interval width. The results presented in the main body of the paper use only relative bias due to space limitations but detailed results for all performance measures are available in the Supplementary Material.
+Performance measures are taken from @morris2019 and are calculated across 100 replications for each estimator-scenario combination. These include bias with its Monte Carlo standard error (MCSE), relative bias (bias divided by the mean true effect), RMSE, coverage of the 95% intervals and mean interval width. The main body of the paper reports only relative bias and its MCSE, but detailed results for all performance measures are available in the Supplementary Material.
 
 # Results
 
 ## Short-Run and Long-Run Fleet Effect
 
-E4 recovers the short-run fleet effect exactly in every scenario and outcome due to exposure to the underlying bid data. E3a and E3b come closest without bid data on most outcomes, though there is still bias seen for every outcome variable (-18% to +18% for solar capture price, -14% to -23% for curtailment and +15% to +187% for renewable revenue). The direction of these errors is only consistent for curtailment. E3a and E3b understate the reduction in curtailment in 91% to 100% of replications in every scenario, making them a conservative estimate of curtailment avoided. For the capture prices, their errors go either way, so their estimates should be read with their uncertainty rather than as a bound. The evening peak price (not shown in @fig-bias) is also where E3a and E3b are weakest. They understate its short-run effect by 7% to 60% across scenarios, more than for the other outcomes shown in @fig-bias. E2 misses 69% to 86% of the solar capture-price effect but gets curtailment roughly right (-8% to +6%). E1 is off by about -85% to -230% for all outcomes, which is expected given the challenges with simultaneity seen in the observational data. E5 -- the ideal experiment -- is nearly unbiased for all outcomes but is very noisy.
+The bid-based re-clearing estimator (E4) is the only one that recovers the exact short-run fleet effect, while every estimator without bid data is biased (@fig-bias). This is because E4 re-clears the market on the observed bids, and so is exact in every scenario and outcome for the short-run effect. The gaps between the other estimators are much larger than the noise of the simulation. For example, with 100 replications, the MCSE of the relative biases of E1 to E3 is at most `{python} max_mcse(OBSERVATIONAL, "solar_capture_price")` percentage points for the solar capture price, `{python} max_mcse(OBSERVATIONAL, "mean_curtailment")` for curtailment and `{python} max_mcse(OBSERVATIONAL, "renewable_revenue_per_mwh_available")` for renewable revenue.
 
-![Only E4 recovers the short-run fleet effect in every scenario; E3a comes closest without bid data. Relative bias against the true effect for each estimator and scenario, for solar capture price, curtailment and renewable revenue per MWh available.](../results/figures/paper/base_fig1_bias_overview.png){#fig-bias width="100%"}
+![Only E4 recovers the short-run fleet effect in every scenario while E3a comes closest without bid data.](../results/figures/paper/base_fig1_bias_overview.png){#fig-bias width="100%"}
 
-For most of the outcomes measured, the difference between the short-run and long-run fleet effect is small and therefore the bias for estimators largely similar. The one outcome where this differs is the evening peak price and here the limitation of E4 is visible as it misses the long run effect by -9.3 AUD/MWh for the most realistic market scenario (S6). This happens because E4 relies on the observed bid data but in the realistic market scenario, actors adjust their bidding behavior in the long-run, and these counterfactual bids are not observable. This bias has a consistent direction. In the most realistic market scenario (S6), E4 falls below the long-run effect in 97% to 100% of replications for capture prices, mean price and renewable revenue. It is therefore a lower bound on the long-run effect on renewable revenues and an upper bound on the long-run fall in evening peak prices, at least for thermal offer responses like the ones calibrated here.
+Without bid data, E3a and E3b come closest to the truth, but only their curtailment errors have a consistent direction. Their relative bias ranges from -18% to +18% for the solar capture price, -14% to -23% for curtailment and +15% to +187% for renewable revenue. They understate the reduction in curtailment in 91% to 100% of replications in every scenario, which makes them a conservative estimate of the curtailment avoided. For the capture prices, their errors go either way, and in `{python} within_two_mcse(SUPPLY_STACK, "solar_capture_price")` the solar capture-price bias is within two MCSEs of zero, so these estimates should be read with their uncertainty rather than as a bound. Their weakest outcome is the evening peak price (not shown in @fig-bias), whose short-run effect they understate by 7% to 60% across scenarios.
+
+The other observational estimators miss most of the price effects. E2 misses 69% to 86% of the solar capture-price effect, although it gets curtailment roughly right (-8% to +6%). E1 is off by about -85% to -230% for all outcomes, which is expected given the simultaneity of battery dispatch and prices.
+
+E5, the ideal experiment, is unbiased for nearly every outcome but very noisy. For the outcomes in @fig-bias, no bias is more than `{python} max_z(["switchback"], ["solar_capture_price", "mean_curtailment", "renewable_revenue_per_mwh_available"])` MCSEs from zero, while its MCSE reaches `{python} max_mcse(["switchback"], "renewable_revenue_per_mwh_available")` percentage points for renewable revenue. Its one clear bias is on the evening peak price in S2, where it understates that effect by `{python} f"{-100 * cell('switchback', 'evening_peak_price', 'S2').relative_bias:.0f}"`%, `{python} f"{abs(cell('switchback', 'evening_peak_price', 'S2').z):.0f}"` MCSEs from zero.
+
+While E4 is effective in estimating the short-run effect, it is consistently biased in measuring the long-run effect when thermal offers are allowed to respond to batteries (S2 and S6). This is most evident for the evening peak price, which is the outcome where the short-run and long-run effects differ most. In the most realistic scenario (S6), E4 misses the long-run effect by -9.3 AUD/MWh, since actors adjust their bidding behavior in the long run and these counterfactual bids are not observable. In S6, E4 falls below the long-run effect in 97% to 100% of replications for capture prices, mean price and renewable revenue. It is therefore a lower bound on the long-run effect on renewable revenues and an upper bound on the long-run fall in evening peak prices, at least for thermal offer responses like the ones calibrated here.
 
 ## Marginal Value of Storage
 
-At the baseline fleet, the fleet average (Proxy A) is 3.6 times the true marginal effect for the solar capture price and 1.8 times for curtailment using the bid-based re-clearing estimator (E4). However, as the fleet size is varied, the gap between the true effect and Proxy A changes. The direct marginal effect (Proxy B) lands closer to the true marginal effect -- 2 times the true effect for the solar capture price and 1.1 times for curtailment -- at the baseline fleet. This gap changes sign as the fleet size is varied. These results are shown in @fig-marginal. Both proxies nonetheless err in a predictable direction at today's fleet. Proxy A overstates the curtailment avoided per 100 MW in every replication at every fleet size, and both proxies overstate the marginal effect on the solar capture price in at least 90% of replications from today's fleet size upwards. In practice, both can be read as upper bounds on the marginal value of storage, with Proxy B the tighter of the two.
+Neither observable proxy recovers the marginal value of storage, but both mostly overstate it (@fig-marginal). At today's fleet size, the fleet average (Proxy A), measured with E4, is 3.6 times the true marginal effect for the solar capture price and 1.8 times for curtailment. The direct marginal effect (Proxy B) is closer, at 2.0 times for the solar capture price and 1.1 times for curtailment. Proxy A overstates the curtailment avoided per 100 MW in every replication at every fleet size, and both proxies overstate the marginal effect on the solar capture price in at least 90% of replications from today's fleet size upwards. The exception is Proxy B for curtailment, which falls below the true effect as the fleet grows beyond today's size.
 
-![The fleet average (Proxy A) overstates what the next 100 MW of storage adds, by a larger multiple as the fleet grows; Proxy B is closer, but its error changes sign. True marginal effect and the two proxies estimated with E4 in S6 across fleet sizes, for solar capture price and curtailment avoided.](../results/figures/paper/base_fig5_s6_marginal_effects.png){#fig-marginal width="100%"}
-
-## Group Effects and Interference
-
-The fleet effect -- where the whole fleet is removed at once -- is not equal to the sum of either the direct effect of each battery group or the sum of the total effect of each battery group. The sum of the direct effects of each battery group -- which is the only effect that can be estimated from the data using E4 for each group -- comes close to the fleet effect, but this is still higher compared to the sum of the total effects of each battery group, which cannot be estimated using the data without a battery model that can reoptimize each battery group realistically in the absence of other groups. These findings are summarized in @fig-groups. For curtailment, the direct effect estimated by E4 overstates each group's total effect in every replication in both S0 and S6, so it serves as an upper bound on what a group of batteries contributes on its own.
-
-![Once the rest of the market adapts, the three battery groups' separate effects add up to well below the fleet effect. Direct and total effects of each group in S6, for solar capture price and curtailment avoided.](../results/figures/paper/base_fig6_s6_group_effects.png){#fig-groups width="100%"}
+![In S6, the fleet average (Proxy A), measured with E4, overstates what the next 100 MW of storage adds, by a larger multiple as the fleet grows. Proxy B is closer, but its error changes sign.](../results/figures/paper/base_fig5_s6_marginal_effects.png){#fig-marginal width="100%"}
 
 # Discussion
 
-Across all the estimators tested, the bid-based re-clearing estimator (E4) comes closest to the true effects across all estimands and all scenarios, especially the most realistic market scenario (S6). However, even E4 has limitations. While it can accurately measure the short-run fleet effect, the direct effects of each battery group as well as the two proxy measures for the marginal value of storage, it remains biased when measuring the long-run fleet effect, the total effect of each battery group under interference and the true marginal effect of storage. Moreover, E4 relies heavily on the availability of bid-level data, which is not always publicly available and so will likely have limited uses. Without bid data, the learned supply stack estimator (E3a) comes closest but is significantly more biased across all estimands and scenarios. The challenges seen with the use of these estimators reflect the causal identification challenges associated with battery operation -- namely endogeneity of battery operation due to simultaneity of dispatch and price setting as well as interference -- and not because of the flexibility of the model choice itself. This is seen for example when comparing E2a and E2b, which perform equally poorly despite using trees and piecewise-linear functions respectively.
+The bid-based re-clearing estimator (E4) comes closest to the true effects across all estimands and scenarios. It accurately measures the short-run fleet effect and the two proxies for the marginal value of storage, but remains biased when measuring the long-run fleet effect and the true marginal effect of storage. It also relies heavily on the availability of bid-level data, which is not always publicly available. Without bid data, the learned supply stack estimators (E3a and E3b) come closest but are considerably more biased across all estimands and scenarios.
 
-These findings do not mean that the causal impact of battery dispatch in the electricity market should not or cannot be studied. These estimates remain heavily policy relevant -- for example, estimating the marginal effect of storage can help forecasting future price trends as more storage gets added as well as plan policy around renewable support schemes. They do, however, show which estimator to use for which question and how to read its results. With bid data, E4 measures short-run and group direct effects exactly. For long-run effects, it understates the gain in renewable revenue and overstates the fall in evening peak prices, and its proxies overstate the marginal value of additional storage. Without bid data, E3a gives a conservative estimate of the curtailment avoided, but its estimates of price effects carry no reliable direction. These directions hold across the simulated scenarios but depend on how thermal offers respond to batteries, which should be checked before relying on them in another market.
+The estimators' problems reflect the causal identification challenges of battery operation -- namely endogeneity due to the simultaneity of dispatch and price setting as well as interference -- rather than the flexibility of the models themselves. This is seen for example when comparing E2a and E2b, which perform equally poorly despite using trees and piecewise-linear functions respectively.
 
-The results also point to where further work would help most. E4's long-run bias comes entirely from thermal offers that respond to batteries, so data on how offers changed as batteries entered the South Australian market could be used to adjust it. The group total effects and the true marginal effect cannot be measured without letting the remaining batteries re-plan, which means pairing E4 with a dispatch model of the batteries and testing how wrong that model can be before the estimates break down. Without bid data, E3a understates the curtailment avoided in the same direction in every scenario. An error that consistent may be correctable, and the learned wind and solar dispatch shares at the low prices batteries remove are the first place to look. Finally, the simulated market has lower capture prices and less curtailment than the real one, so a closer calibration would show whether the estimators' errors grow or shrink as the effects themselves get larger.
+Overall, the results suggest that with the right estimator and appropriate data, a battery fleet's effect on today's market can be measured well. However, the marginal effect, which matters most for forecasting prices as more storage is added and for planning renewable support schemes, cannot be measured from the data directly. Its observable proxies mostly overstate effects (though curtailment for Proxy B is an exception), so they can serve as upper bounds, with Proxy B the tighter of the two options. These directions hold across the simulated scenarios but depend on how thermal offers respond to batteries, which should be checked before relying on them in another market.
+
+Four extensions would address the main gaps found here. First, E4's long-run bias comes entirely from thermal offers that respond to batteries, so data on how offers changed as batteries entered the South Australian market could be used to adjust it. Second, the true marginal effect and the group total effects (Appendix 3) cannot be measured without letting the remaining batteries re-plan, which means pairing E4 with a dispatch model of the batteries and testing how wrong that model can be before the estimates break down. Third, without bid data, E3a understates the curtailment avoided in the same direction in every scenario and an error that consistent may be correctable. Finally, the simulated market has lower capture prices and less curtailment than the real one, so a closer calibration would show whether the estimators' errors grow or shrink as the effects themselves get larger.
 
 # References
 
@@ -256,13 +302,7 @@ print("\n".join(lines))
 
 # Appendix 2: Estimator Specifications
 
-This appendix specifies the estimators summarized in @tbl-estimators. @tbl-notation lists the notation they use. Every estimator compares the outcome on the observed market with an estimate of the outcome without batteries:
-
-$$
-\widehat{\tau} = Y^{obs} - \widehat{Y}^{0}
-$$ {#eq-effect}
-
-For E1 to E4, $\widehat{Y}^{0}$ is the outcome computed on the estimated hourly prices $\widehat{p}_t^{0}$ and curtailment without batteries. For E5, $\widehat{Y}^{0}$ is the outcome over the blocks in which the fleet is off and $Y^{obs}$ the outcome over the blocks in which it is on. Each estimator below is shown in two key steps, the model it learns, if any, and its counterfactual. Curtailment is estimated in the same way as the price in E1 and E2 and read from the re-cleared market in E3 and E4. The 95% intervals are normal intervals around the estimate with a bootstrap standard error. E1, E2 and E3 resample blocks of seven consecutive days (200 resamples for E1, 30 for E2 and E3, which are slower to refit), and E5 resamples its 24-hour blocks 200 times. E4 re-clears the observed offers without estimating anything, so it reports no interval.
+This appendix specifies the estimators summarized in @tbl-estimators. @tbl-notation lists the notation they use. Every estimator compares the outcome on the observed market with an estimate of the outcome without batteries, as in ([-@eq-estimate]). For E1 to E4, the estimated market path without batteries $\widehat{M}^{0}$ consists of the estimated hourly prices $\widehat{p}_t^{0}$ and curtailment. E5 replaces both terms of ([-@eq-estimate]) with averages over the blocks in which the fleet is on and off. Each estimator below is shown in two key steps, the model it learns, if any, and its counterfactual. Curtailment is estimated in the same way as the price in E1 and E2 and read from the re-cleared market in E3 and E4. The 95% intervals are normal intervals around the estimate with a bootstrap standard error. E1, E2 and E3 resample blocks of seven consecutive days (200 resamples for E1, 30 for E2 and E3, which are slower to refit), and E5 resamples its 24-hour blocks 200 times. E4 re-clears the observed offers without estimating anything, so it reports no interval.
 
 | Symbol | Meaning |
 |:--|:--|
@@ -273,10 +313,10 @@ For E1 to E4, $\widehat{Y}^{0}$ is the outcome computed on the estimated hourly 
 | $R_t = D_t - A_t$ | Residual demand (the load other generators meet without batteries and renewables) |
 | $Q_t = R_t + c_t - d_t$ | Residual demand with net battery discharge |
 | $p_t$, $\widehat{p}_t^{0}$ | Price, its estimate without batteries |
-| $Y^{obs}$, $\widehat{Y}^{0}$, $\widehat{\tau}$ | Outcome on the observed market, its estimate without batteries, estimated effect |
+| $\widehat{M}^{0}$, $Y(\widehat{M}^{0})$, $\widehat{\tau}^{SR}$ | Estimated market path without batteries, outcome computed on it, estimated short-run fleet effect |
 | $\alpha_{h(t)}$, $\beta$, $\gamma$ | Hour-of-day effects and coefficients (E1) |
 | $\varepsilon_t$ | Error term (E1, E2) |
-| $X_t$ | Controls: hour of day, neighbouring price, interconnector limits and supply regime (E2) |
+| $X_t$ | Controls: hour of day, neighboring price, interconnector limits and supply regime (E2) |
 | $g$, $\widehat{g}$ | Price as a function of the load and controls, its learned version (E2) |
 | $q_t^{th}$, $q_{t-1}^{th,0}$ | Thermal output, previous hour's thermal output without batteries (E3) |
 | $f_{d(t)}$ | Thermal price curve of day $d(t)$ (E3) |
@@ -361,7 +401,33 @@ Switches the fleet on or off in randomly assigned 24-hour blocks and compares th
 
 *Model:* none; the fleet is randomly switched on or off.
 
-*Counterfactual:*
+*Estimate:*
 $$
-\widehat{Y}^{0} = \bar{Y}_{Z_{k} = 0}, \quad Y^{obs} = \bar{Y}_{Z_{k} = 1}
+\widehat{\tau}^{SR} = \bar{Y}_{Z_{k} = 1} - \bar{Y}_{Z_{k} = 0}
 $$ {#eq-e5-cf}
+
+# Appendix 3: Group Effects and Interference
+
+This appendix analyzes the effects of the three battery groups (up to 1.5 hours, 1.5 to 3 hours and more than 3 hours of storage) under interference. The group direct and total effects follow @hudgens2008. For the group effects, $g$ indexes the three battery groups and $b_{-g}$ is the operation of the other groups, and $(b_{-g}^{*},O_{-g}^{*})$ is the battery operation and the offers when the market is simulated without group $g$, so that the remaining batteries re-plan and, where modeled, thermal offers respond. The group estimates are calculated by removing only the batteries concerned.
+
+## Estimands
+
+*Group direct effect*: group $g$ is removed while the other batteries and actors keep their plans.
+
+$$
+\tau_{g}^{D} = Y\left( b^{obs},O^{obs} \right) - Y\left( \left( 0,b_{-g}^{obs} \right),O^{obs} \right)
+$$ {#eq-group-direct}
+
+*Group total effect*: group $g$ is removed and the other actors, including the remaining batteries, re-plan and adapt.
+
+$$
+\tau_{g}^{T} = Y\left( b^{obs},O^{obs} \right) - Y\left( b_{-g}^{*},O_{-g}^{*} \right)
+$$ {#eq-group-total}
+
+## Results
+
+In general, the findings of the interference effects confirm the intuition behind why identifying marginal effects from the observed data is hard. Each battery's operation affects the others and the effects are not additive. Therefore, adding new battery capacity is not just an add-on to the existing effect but requires different measurement as it also affects the behavior of the existing fleet.
+
+The fleet effect -- where the whole fleet is removed at once -- is equal neither to the sum of the groups' direct effects nor to the sum of their total effects. The sum of the direct effects of each battery group, which is the only effect that can be estimated from the data using E4 for each group, comes close to the fleet effect and is well above the sum of the groups' total effects, which cannot be estimated using the data without a battery model that can reoptimize each battery group realistically in the absence of other groups. These findings are summarized in @fig-groups. For curtailment, the direct effect estimated by E4 overstates each group's total effect in every replication in both S0 and S6, so it serves as an upper bound on what a group of batteries contributes on its own.
+
+![In S6, once the rest of the market adapts, the three battery groups' separate effects add up to well below the fleet effect.](../results/figures/paper/base_fig6_s6_group_effects.png){#fig-groups width="100%"}
