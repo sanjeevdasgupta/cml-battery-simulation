@@ -1,0 +1,201 @@
+---
+title: "Supplementary Material"
+subtitle: "Can observational estimators accurately measure the causal effects of battery dispatch in electricity markets?"
+author: "Sanjeev Dasgupta"
+format:
+  pdf:
+    pdf-engine: pdflatex
+    documentclass: article
+    papersize: letter
+    geometry: margin=1in
+    fontsize: 11pt
+    number-sections: false
+    colorlinks: true
+    fig-pos: "htbp"
+    keep-tex: true
+    include-in-header:
+      text: |
+        \usepackage[T1]{fontenc}
+        \usepackage{mathptmx}
+        \usepackage{caption}
+        \captionsetup{font=small,justification=justified,singlelinecheck=false}
+        \usepackage{pdflscape}
+        \renewcommand{\thefigure}{S\arabic{figure}}
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+from pathlib import Path
+
+import pandas as pd
+
+from batsim.config import load_config
+from batsim.evaluation.tuning import VARIANTS
+from batsim.reporting.labels import ESTIMATORS
+from batsim.reporting.tables import (
+    Block,
+    Table,
+    latex_paragraph,
+    latex_table,
+    load_supplement_results,
+    supplement_sections,
+)
+
+RESULTS = Path("../results")
+RUN = "base"
+FIGURES = RESULTS / "figures" / "paper"
+CONFIG = load_config(Path("../config") / f"{RUN}.yaml")
+main, extensions = supplement_sections(load_supplement_results(RESULTS, RUN))
+
+
+def raw(latex: str) -> None:
+    """Print LaTeX that Quarto passes through unchanged."""
+    print("```{=latex}\n" + latex + "\n```\n")
+
+
+# The main takeaway of each table, added to its title
+TAKEAWAYS = {
+    "S1": "Only E4 is exact. E3a and E3b come within 18% of the true effect in every scenario, while E2 misses 69% to 86% of it and E1 gets its sign wrong.",
+    "S2": "The true effect is close to zero, so only the absolute errors are meaningful. E3a and E3b overstate it by 2 to 7 AUD/MWh, E1 and E2 mostly understate it, by up to 7 AUD/MWh, and E5 stays within about 1 AUD/MWh.",
+    "S3": "E2a and E2b come within 8% of the true reduction in curtailment and E3a and E3b understate it by 14% to 23%, while E1 misses almost all of it.",
+    "S4": "E3a and E3b overstate the gain in renewable revenue by 15% to 187% and E1 and E2 understate it by 75% or more, so only E4 and E5 come close to the true effect.",
+    "S5": "E3a and E3b are the closest estimators without bid data, between -16% and +65% of the true effect, while E1 and E2 miss 77% to 120% of it.",
+    "S6": "E3a and E3b understate the fall in the evening peak price by 7% to 60%, E2 by up to 75% and E1 by more than all of it, while E5 is close to the true effect except in S2.",
+    "S7": "The true effect is a fall of about one percentage point. E5 comes within one percentage point of it, while E1 is off by 3 to 8 percentage points.",
+    "S8.1": "E4's direct effect overstates each group's total effect by 37% to 111% in S6, where thermal offers respond, while in S0 it errs in both directions.",
+    "S8.2": "The group effects on the wind capture price are close to zero, so the relative errors in this table are not meaningful.",
+    "S8.3": "E4's direct effect overstates each group's total curtailment avoided by 22% to 66% in both scenarios.",
+    "S8.4": "E4's direct effect understates each group's total effect on renewable revenue in S0 and overstates it in S6, where thermal offers respond.",
+    "S8.5": "E4's direct effect understates each group's total effect on the average price in S0 and overstates it in S6, where thermal offers respond.",
+    "S8.6": "E4's direct effect overstates each group's effect on the evening peak price, by 56% to 199% in S0 and by 4% to 26% in S6.",
+    "S8.7": "The group effects on the share of negative-price hours are close to zero, so the relative errors in this table are not meaningful.",
+    "S9.1": "From today's fleet size upwards, both proxies overstate the marginal effect on the solar capture price, and by more as the fleet grows.",
+    "S9.2": "The marginal effects on the wind capture price are close to zero, so the relative errors in this table are not meaningful.",
+    "S9.3": "Proxy A overstates the curtailment avoided by the next 100 MW at every fleet size, while Proxy B comes within 22% of the true effect in S6.",
+    "S9.4": "The marginal effect on renewable revenue falls towards zero as the fleet grows, so the proxies' relative errors become very large for the larger fleets.",
+    "S9.5": "The marginal effect on the average price falls to about zero beyond today's fleet size, so the proxies' relative errors there are not meaningful.",
+    "S9.6": "In S0, Proxy A overstates the fall in the evening peak price at every fleet size, while in S6 the true marginal effect varies too much between fleet sizes for a clear pattern.",
+    "S9.7": "The marginal effects on the share of negative-price hours are close to zero, so the relative errors in this table are not meaningful.",
+    "S10": "The settings used in the study rank first for each estimator, although for E2 the differences in RMSE are small.",
+}
+
+
+def show(tables: tuple[Table, ...], size: str) -> None:
+    for table in tables:
+        number = table.name.split("_")[0]
+        caption = f"{table.title}. {TAKEAWAYS[number]}"
+        raw("{\\" + size + "\n" + latex_table(table, caption) + "}")
+```
+
+This document gives the full results behind the paper. Section [1](#sec-monte-carlo) reports every performance measure for every estimator, outcome and scenario, Section [2](#sec-extensions) the group effects and fleet scaling, Section [3](#sec-tuning) the choice of the estimators' settings and Section [4](#sec-figures) three further figures. Every table is built from the result files in the `results/` folder of the project repository (<https://github.com/sanjeevdasgupta/cml-battery-simulation>) by `batsim.reporting.tables`, and every figure by `batsim.reporting.figures`.
+
+# 1. Monte Carlo results by outcome and scenario {#sec-monte-carlo}
+
+```{python}
+#| output: asis
+print(latex_paragraph(main.intro) + "\n")
+show(main.tables, "footnotesize")
+```
+
+# 2. Group effects and fleet scaling {#sec-extensions}
+
+```{python}
+#| output: asis
+print(latex_paragraph(extensions.intro) + "\n")
+raw("\\begin{landscape}")
+show(extensions.tables, "scriptsize")
+raw("\\end{landscape}")
+```
+
+# 3. Choice of the estimators' settings {#sec-tuning}
+
+The settings of E2 and E3 used in the study rank first among the alternatives compared for each estimator, although for E2 the differences are small (Table [S10](#tbl-S10)). These are the settings that the source methods do not fix, and they were chosen on 20 replications per scenario whose seeds are not used in the evaluation (replication indices from 1000, while the study uses 0 to 99). Each replication is simulated once and every alternative is applied to the same data. Within each estimator, the alternatives are ranked by their RMSE against the true short-run effect in every scenario and outcome, and the alternative with the best mean rank is used. E2a compares seven combinations of tree settings and the shortest supply regime, E2b four combinations of the spline's knots and the shortest regime, and E3a eleven combinations of the window each daily thermal curve is fitted on, its number of knots and whether the hourly supply shock is kept as a shift in price or in capacity. E3b uses the settings of E3a.
+
+```{python}
+#| output: asis
+tuning = pd.read_csv(RESULTS / f"{RUN}_tuning_summary.csv")
+SECTIONS = {
+    "ml_counterfactual": "ml_counterfactual",
+    "spline_counterfactual": "ml_counterfactual",
+    "supply_stack": "supply_stack",
+}
+
+
+def used(variant) -> bool:
+    configured = getattr(CONFIG.estimators, SECTIONS[variant.estimator])
+    return all(getattr(configured, key) == value for key, value in variant.settings)
+
+
+SETTING_TEXT = {
+    "n_estimators": "{} trees",
+    "learning_rate": "learning rate {}",
+    "num_leaves": "{} leaves",
+    "regime_min_days": "regimes ≥ {} days",
+    "spline_regime_min_days": "regimes ≥ {} days",
+    "spline_knots": "{} knots",
+    "window_days": "{}-day window",
+    "window_knots": "{} knots",
+    "shock": "{} shock",
+}
+
+
+def settings(variant) -> str:
+    return ", ".join(
+        SETTING_TEXT[key].format(value) for key, value in variant.settings
+    )
+
+
+variants = {variant.name: variant for variant in VARIANTS}
+blocks = []
+for estimator, rows in tuning.groupby("estimator", sort=False):
+    code, name = ESTIMATORS[estimator]
+    blocks.append(
+        Block(
+            f"{code} {name}",
+            tuple(
+                (
+                    settings(variants[row.variant]),
+                    f"{row.mean_rank:.1f}",
+                    f"{row.rmse_solar_capture_price:.1f}",
+                    f"{row.rmse_mean_curtailment:.1f}",
+                    f"{row.rmse_evening_peak_price:.1f}",
+                    "yes" if used(variants[row.variant]) else "",
+                )
+                for row in rows.itertuples()
+            ),
+        )
+    )
+table = Table(
+    "S10_tuning",
+    "Table S10. Settings compared for E2 and E3, by mean rank",
+    (
+        "Settings",
+        "Mean rank",
+        "Solar capture price",
+        "Curtailment",
+        "Evening peak price",
+        "Used",
+    ),
+    tuple(blocks),
+    "Note: RMSE against the true short-run effect, averaged over the eight "
+    "scenarios, in AUD/MWh for prices and MW for curtailment; 20 "
+    "replications per scenario. The mean rank averages each setting's "
+    "rank among its estimator's settings over every scenario and outcome.",
+    (("", 2), ("RMSE", 3), ("", 1)),
+)
+show((table,), "scriptsize")
+```
+
+# 4. Further figures {#sec-figures}
+
+@fig-coverage shows how often each estimator's 95% interval covers the true effect, @fig-noise splits each estimator's error in S6 into bias and noise, and @fig-long-run compares the short-run and long-run fleet effects in S6.
+
+![Intervals hold only where an estimator is unbiased. E5 covers the truth close to 95% of the time, E3a falls short, and E1 and E2 rarely cover the true effect on the solar capture price.](../results/figures/paper/base_fig2_coverage_overview.png){#fig-coverage width="100%"}
+
+![In S6, E1 and E2 err on prices mainly through bias and E5 only through noise, while E3a has some of both.](../results/figures/paper/base_fig3_s6_bias_and_noise.png){#fig-noise width="100%"}
+
+![In S6, the short-run and long-run effects barely differ for renewable integration, but for the evening peak price E4 misses the long-run effect.](../results/figures/paper/base_fig4_s6_short_vs_long_run.png){#fig-long-run width="100%"}

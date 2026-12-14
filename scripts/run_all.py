@@ -25,9 +25,9 @@ The stages are:
     (``run_group_and_marginal.py``) and the realism checks
     (``check_realism.py``).
 ``outputs``
-    Summaries rebuilt from the per-replication results, appendix tables,
+    Summaries rebuilt from the per-replication results, supplementary tables,
     figures, the paper's figures and, for the
-    results the paper reads, the paper itself.
+    results the paper reads, the paper and its Supplementary Material.
 
 By default the stages ``tune``, ``simulate`` and ``outputs`` run with
 the configured number of replications, which takes several hours.
@@ -51,11 +51,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from batsim.scenarios import SCENARIOS
+from batsim.simulation.scenarios import SCENARIOS
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
-PAPER = ROOT / "paper" / "paper.qmd"
+PAPER = ROOT / "paper" / "dasgupta-final-project.qmd"
+SUPPLEMENT = ROOT / "paper" / "dasgupta-final-project-supplementary.qmd"
 
 STAGES = ("data", "tune", "simulate", "outputs")
 DEFAULT_STAGES = ("tune", "simulate", "outputs")
@@ -225,7 +226,7 @@ def plan(args: argparse.Namespace) -> list[Step]:
             Step(
                 "outputs",
                 _script(
-                    "write_appendix_tables",
+                    "write_supplementary_tables",
                     *runs,
                     "--out",
                     str(args.out / "tables"),
@@ -247,7 +248,10 @@ def plan(args: argparse.Namespace) -> list[Step]:
             ),
         ]
         if prefix == paper_prefix() and args.out == ROOT / "results":
-            steps.append(Step("outputs", ("quarto", "render", str(PAPER))))
+            steps += [
+                Step("outputs", ("quarto", "render", str(document)))
+                for document in (PAPER, SUPPLEMENT)
+            ]
     return steps
 
 
@@ -362,7 +366,10 @@ def main() -> None:
         if args.dry_run:
             continue
         if step.command[0] == "quarto" and shutil.which("quarto") is None:
-            logger.info("quarto not found; the paper is not rendered")
+            logger.info(
+                "quarto not found; %s is not rendered",
+                os.path.relpath(step.command[2], ROOT),
+            )
             continue
         subprocess.run(step.command, check=True, cwd=ROOT)
     if "outputs" in args.stages and not any(
@@ -370,8 +377,9 @@ def main() -> None:
     ):
         logger.info(
             "The paper reads the results in results/ with the prefix %s "
-            "(RUN in paper/paper.qmd), so it was not rendered.",
+            "(RUN in %s), so it was not rendered.",
             paper_prefix(),
+            os.path.relpath(PAPER, ROOT),
         )
 
 

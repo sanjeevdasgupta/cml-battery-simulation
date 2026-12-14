@@ -1,7 +1,7 @@
 import pytest
 
 from batsim.config import SimConfig
-from batsim.scenarios import SCENARIOS, scenario_config
+from batsim.simulation.scenarios import SCENARIOS, scenario_config
 
 
 def test_base_scenario_is_the_base_configuration(

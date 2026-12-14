@@ -17,7 +17,7 @@ from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig, SwitchbackConfig
 from batsim.inputs.days import HOURS_PER_DAY, InputDays
 from batsim.seeds import SeedBundle
-from batsim.simulate import SimResult, run_simulation
+from batsim.simulation.run import SimResult, run_simulation
 from batsim.types import BoolArray
 
 

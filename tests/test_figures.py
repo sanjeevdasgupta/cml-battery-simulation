@@ -2,13 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from batsim.evaluation.figures import (
+from batsim.reporting.figures import (
     FIGURES,
     load_results,
     save_figures,
     spread_labels,
 )
-from batsim.evaluation.labels import SCENARIOS
+from batsim.reporting.labels import SCENARIOS
 from conftest import SYNTHETIC_BATTERIES, SYNTHETIC_RUN
 
 

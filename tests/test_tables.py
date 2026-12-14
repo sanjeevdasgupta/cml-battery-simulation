@@ -3,17 +3,20 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from batsim.evaluation.labels import (
+from batsim.reporting.labels import (
     ESTIMATORS,
     EXTENSION_SCENARIOS,
     OUTCOMES,
     SCENARIOS,
 )
-from batsim.evaluation.tables import (
-    appendix_sections,
-    load_appendix_results,
+from batsim.reporting.tables import (
+    latex_paragraph,
+    latex_table,
+    latex_text,
+    load_supplement_results,
     relative,
     signed,
+    supplement_sections,
     table_frame,
     write_tables,
 )
@@ -48,8 +51,8 @@ def test_relative_truncates_and_marks_missing(share: float, text: str) -> None:
 def test_main_tables_have_a_block_per_scenario(
     synthetic_results: Path,
 ) -> None:
-    main, _ = appendix_sections(
-        load_appendix_results(synthetic_results, SYNTHETIC_RUN)
+    main, _ = supplement_sections(
+        load_supplement_results(synthetic_results, SYNTHETIC_RUN)
     )
     assert len(main.tables) == len(OUTCOMES)
     table = main.tables[0]
@@ -62,8 +65,8 @@ def test_main_tables_have_a_block_per_scenario(
 def test_sum_row_adds_groups_replication_by_replication(
     synthetic_results: Path,
 ) -> None:
-    results = load_appendix_results(synthetic_results, SYNTHETIC_RUN)
-    _, extensions = appendix_sections(results)
+    results = load_supplement_results(synthetic_results, SYNTHETIC_RUN)
+    _, extensions = supplement_sections(results)
     table = extensions.tables[0]
     outcome = next(iter(OUTCOMES))
     reps = results.group_replications
@@ -85,8 +88,8 @@ def test_sum_row_adds_groups_replication_by_replication(
 def test_write_tables_writes_a_csv_per_table(
     synthetic_results: Path, tmp_path: Path
 ) -> None:
-    sections = appendix_sections(
-        load_appendix_results(synthetic_results, SYNTHETIC_RUN)
+    sections = supplement_sections(
+        load_supplement_results(synthetic_results, SYNTHETIC_RUN)
     )
     paths = write_tables(sections, tmp_path / "tables", SYNTHETIC_RUN)
     tables = [table for section in sections for table in section.tables]
@@ -98,9 +101,42 @@ def test_write_tables_writes_a_csv_per_table(
 
 
 def test_table_frame_prefixes_column_groups(synthetic_results: Path) -> None:
-    _, extensions = appendix_sections(
-        load_appendix_results(synthetic_results, SYNTHETIC_RUN)
+    _, extensions = supplement_sections(
+        load_supplement_results(synthetic_results, SYNTHETIC_RUN)
     )
     columns = list(table_frame(extensions.tables[0]).columns)
     assert columns[0] == "Group"
     assert columns[-1] == "E3a against the total effect: Cov. (%)"
+
+
+def test_latex_text_escapes_special_characters() -> None:
+    assert latex_text("−5% & ≤1.5 h") == r"$-$5\% \& $\le$1.5 h"
+
+
+def test_latex_table_spans_headings_and_keeps_every_row(
+    synthetic_results: Path,
+) -> None:
+    _, extensions = supplement_sections(
+        load_supplement_results(synthetic_results, SYNTHETIC_RUN)
+    )
+    table = extensions.tables[0]
+    latex = latex_table(table)
+    rows = sum(len(block.rows) for block in table.blocks)
+    assert latex.count(r"\multicolumn") >= len(table.headings) - 1
+    assert latex.count(r"\\") >= rows + len(table.blocks) + 2
+    assert r"\textbf{" in latex
+    assert r"\label{tbl-S8.1}" in latex
+
+
+def test_latex_paragraph_links_tables_but_not_scenarios() -> None:
+    latex = latex_paragraph("In S6 (Table S10), see Tables S1 to S7 for S0.")
+    assert "In S6 " in latex
+    assert r"Table \hyperref[tbl-S10]{S10}" in latex
+    assert (
+        r"Tables \hyperref[tbl-S1]{S1} to \hyperref[tbl-S7]{S7} for S0."
+        in latex
+    )
+
+
+def test_latex_paragraph_points_a_table_family_to_its_first_table() -> None:
+    assert latex_paragraph("Table S9") == r"Table \hyperref[tbl-S9.1]{S9}"

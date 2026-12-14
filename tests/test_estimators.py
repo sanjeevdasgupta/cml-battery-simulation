@@ -5,7 +5,6 @@ import pytest
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.base import EstimateResult
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.fitting import segment_columns, spline_knots
@@ -22,7 +21,8 @@ from batsim.market.offers import PriceSteps
 from batsim.observe import AnalystData, observe
 from batsim.outcomes import MEAN_PRICE, OUTCOMES, SOLAR_CAPTURE_PRICE
 from batsim.seeds import SeedBundle
-from batsim.simulate import run_simulation
+from batsim.simulation.counterfactuals import short_run_counterfactual
+from batsim.simulation.run import run_simulation
 
 FLOOR = -1000.0
 CAP = 17500.0
@@ -190,12 +190,9 @@ FAST_BOOSTING = BoostingSettings(
 
 
 @pytest.mark.parametrize("model", ["trees", "spline"])
-@pytest.mark.parametrize("control_function", [False, True])
-def test_ml_counterfactual_recovers_an_exogenous_effect(
-    control_function: bool, model: str
-) -> None:
+def test_ml_counterfactual_recovers_an_exogenous_effect(model: str) -> None:
     # Battery load is random and independent of everything else, so
-    # both variants should recover the effect of removing it from a
+    # both models should recover the effect of removing it from a
     # convex supply curve.
     rng = np.random.default_rng(2)
     n = 24 * 90
@@ -210,9 +207,7 @@ def test_ml_counterfactual_recovers_an_exogenous_effect(
     data = _toy_data(price, net, residual_demand)
     truth = float(np.mean(supply(load) - supply(residual_demand)))
     result = _by_outcome(
-        MLCounterfactual(
-            FAST_BOOSTING, 0.95, control_function=control_function, model=model
-        ).estimate(data)
+        MLCounterfactual(FAST_BOOSTING, 0.95, model=model).estimate(data)
     )[MEAN_PRICE]
     assert result.estimate == pytest.approx(truth, abs=0.25 * abs(truth))
     assert result.std_error > 0
@@ -220,26 +215,21 @@ def test_ml_counterfactual_recovers_an_exogenous_effect(
     # counterfactual stays within the observed range.
     assert result.extrapolated_share == pytest.approx(0.0, abs=0.01)
     prefix = "ml" if model == "trees" else "spline"
-    suffix = "control_function" if control_function else "counterfactual"
-    assert result.estimator_id == f"{prefix}_{suffix}"
+    assert result.estimator_id == f"{prefix}_counterfactual"
 
 
 @pytest.mark.parametrize("model", ["trees", "spline"])
-@pytest.mark.parametrize("control_function", [False, True])
 def test_ml_counterfactual_runs_on_simulated_data(
     config: SimConfig,
     market: CalibratedMarket,
     days: InputDays,
-    control_function: bool,
     model: str,
 ) -> None:
     data = observe(
         run_simulation(config, market, days, SeedBundle.from_seed(8)), config
     )
     _assert_valid(
-        MLCounterfactual(
-            FAST_BOOSTING, 0.95, control_function=control_function, model=model
-        ).estimate(data)
+        MLCounterfactual(FAST_BOOSTING, 0.95, model=model).estimate(data)
     )
 
 
@@ -299,13 +289,11 @@ def test_spline_extrapolates_linearly_beyond_the_data() -> None:
     load = residual_demand - net
     price = 0.1 * load + 30.0
     data = _toy_data(price, net, residual_demand)
-    trees = _by_outcome(
-        MLCounterfactual(FAST_BOOSTING, 0.95, False).estimate(data)
-    )[MEAN_PRICE]
+    trees = _by_outcome(MLCounterfactual(FAST_BOOSTING, 0.95).estimate(data))[
+        MEAN_PRICE
+    ]
     spline = _by_outcome(
-        MLCounterfactual(FAST_BOOSTING, 0.95, False, model="spline").estimate(
-            data
-        )
+        MLCounterfactual(FAST_BOOSTING, 0.95, model="spline").estimate(data)
     )[MEAN_PRICE]
     truth = float(np.mean(-0.1 * net))
     assert spline.estimate == pytest.approx(truth, rel=0.05)

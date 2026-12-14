@@ -9,7 +9,7 @@ from batsim.inputs.days import InputDays
 from batsim.inputs.outages import outage_share
 from batsim.market.offers import PriceSteps, scaled
 from batsim.seeds import SeedBundle
-from batsim.simulate import run_simulation
+from batsim.simulation.run import run_simulation
 
 
 @pytest.fixture

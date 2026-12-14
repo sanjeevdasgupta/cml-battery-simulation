@@ -5,15 +5,15 @@ Usage::
     uv run python scripts/run_group_and_marginal.py [CONFIG]
         [--scenario NAME] [--replications N] [--workers N] [--out FOLDER]
 
-For one scenario (default S0, see ``batsim.scenarios``), computes each
-battery group's true direct and total effects and the true marginal,
-direct marginal and average effects per 100 MW at fleet sizes from
-0.25 to 2 times today's, and estimates them with bid-based
+For one scenario (default S0, see ``batsim.simulation.scenarios``),
+computes each battery group's true direct and total effects and the true
+marginal, direct marginal and average effects per 100 MW at fleet sizes
+from 0.25 to 2 times today's, and estimates them with bid-based
 re-clearing (E4) and the learned supply stack (E3a); see
-``batsim.evaluation.group_and_marginal``. Writes, named with today's
-date and the scenario: the results of every replication and their
-performance summary, for the group effects and for fleet scaling, and
-the run's metadata.
+``batsim.evaluation.group_and_marginal``. Writes, named with the
+configuration and the scenario: the results of every replication and
+their performance summary, for the group effects and for fleet scaling,
+and the run's metadata.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from batsim.evaluation.group_and_marginal import (
     run_group_and_marginal,
 )
 from batsim.evaluation.metrics import summarise
-from batsim.scenarios import SCENARIOS, scenario_config
+from batsim.simulation.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
 

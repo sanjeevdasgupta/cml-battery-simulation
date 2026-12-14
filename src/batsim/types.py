@@ -12,8 +12,5 @@ IntArray = npt.NDArray[np.intp]
 StrArray = npt.NDArray[np.str_]
 """Array of strings."""
 
-DatetimeArray = npt.NDArray[np.datetime64]
-"""Array of timestamps."""
-
 BoolArray = npt.NDArray[np.bool_]
 """Array of booleans, such as masks of hours."""

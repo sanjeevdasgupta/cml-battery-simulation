@@ -28,7 +28,6 @@ import pandas as pd
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import short_run_counterfactual
 from batsim.estimators.base import Estimator
 from batsim.estimators.ml_counterfactual import (
     SPLINE,
@@ -42,7 +41,8 @@ from batsim.evaluation.parallel import map_replications
 from batsim.inputs.days import InputDays
 from batsim.observe import observe
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import run_simulation
+from batsim.simulation.counterfactuals import short_run_counterfactual
+from batsim.simulation.run import run_simulation
 
 TREES_ID = "ml_counterfactual"
 SPLINE_ID = "spline_counterfactual"
@@ -107,7 +107,6 @@ class Variant:
         return MLCounterfactual(
             BoostingSettings(**dataclasses.asdict(boosting)),
             level,
-            control_function=False,
             model=TREES if self.estimator == TREES_ID else SPLINE,
         )
 

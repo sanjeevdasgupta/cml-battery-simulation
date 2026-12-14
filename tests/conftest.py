@@ -93,7 +93,7 @@ def _measures(rng: np.random.Generator, exact: bool) -> dict[str, float]:
 
 def write_synthetic_results(folder: Path) -> None:
     """Write synthetic result files for one run, as the scripts do."""
-    from batsim.evaluation.labels import (
+    from batsim.reporting.labels import (
         ESTIMATORS,
         EXTENSION_SCENARIOS,
         OUTCOMES,

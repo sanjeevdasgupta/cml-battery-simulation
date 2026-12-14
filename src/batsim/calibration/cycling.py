@@ -26,7 +26,7 @@ from batsim.config import SimConfig
 from batsim.data.prepare import BATTERY
 from batsim.inputs.days import HOURS_PER_DAY, InputDays
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import run_simulation
+from batsim.simulation.run import run_simulation
 
 
 def observed_cycles_per_day(

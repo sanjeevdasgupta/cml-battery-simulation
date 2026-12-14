@@ -23,7 +23,7 @@ import numpy.typing as npt
 from batsim.config import SimConfig
 from batsim.market.offers import PriceSteps
 from batsim.outcomes import MarketPath, curtailment_mw, net_discharge_mw
-from batsim.simulate import SimResult
+from batsim.simulation.run import SimResult
 from batsim.types import BoolArray, FloatArray
 
 

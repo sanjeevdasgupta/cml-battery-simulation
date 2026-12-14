@@ -9,8 +9,8 @@ PREFIX is the name of the configuration the results were run with
 (default: ``base``). Reads the main study's summaries of every scenario
 and, for the deep-dive scenario (S6), its replications and the
 group-effect and fleet-scaling results; see
-``batsim.evaluation.figures``. Also draws the schematic of price setting
-with and without batteries (``batsim.evaluation.schematic``), which does
+``batsim.reporting.figures``. Also draws the schematic of price setting
+with and without batteries (``batsim.reporting.schematic``), which does
 not depend on the results. Writes one PNG file per figure, named with
 the prefix; with ``--bare``, without headlines and footnotes, as used in
 the paper.
@@ -22,8 +22,8 @@ import argparse
 import logging
 from pathlib import Path
 
-from batsim.evaluation.figures import load_results, save_figures
-from batsim.evaluation.schematic import save_schematic
+from batsim.reporting.figures import load_results, save_figures
+from batsim.reporting.schematic import save_schematic
 
 ROOT = Path(__file__).resolve().parents[1]
 

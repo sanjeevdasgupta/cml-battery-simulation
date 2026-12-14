@@ -9,8 +9,8 @@ from batsim.estimators.switchback import SwitchbackEstimator
 from batsim.inputs.days import InputDays
 from batsim.outcomes import MEAN_PRICE, MarketPath
 from batsim.seeds import SeedBundle
-from batsim.simulate import run_simulation
-from batsim.switchback import run_switchback, switchback_assignment
+from batsim.simulation.run import run_simulation
+from batsim.simulation.switchback import run_switchback, switchback_assignment
 
 
 @pytest.fixture(scope="module")

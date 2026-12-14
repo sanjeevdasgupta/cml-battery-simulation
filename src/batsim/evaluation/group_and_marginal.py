@@ -47,12 +47,6 @@ import pandas as pd
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import (
-    short_run_counterfactual,
-    with_fleet_scaled_fixed,
-    without_battery_adapted,
-    without_battery_fixed,
-)
 from batsim.estimators.base import (
     FLEET_REMOVED,
     EstimateResult,
@@ -67,7 +61,13 @@ from batsim.inputs.days import InputDays
 from batsim.observe import market_path, observe
 from batsim.outcomes import OUTCOMES, outcome_effects
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import SimResult, run_simulation
+from batsim.simulation.counterfactuals import (
+    short_run_counterfactual,
+    with_fleet_scaled_fixed,
+    without_battery_adapted,
+    without_battery_fixed,
+)
+from batsim.simulation.run import SimResult, run_simulation
 
 DIRECT = "direct"
 """Effect with every other battery keeping its plan."""

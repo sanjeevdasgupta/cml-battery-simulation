@@ -100,23 +100,6 @@ class BidBasedCounterfactual:
         }
 
 
-def counterfactual_without_batteries(data: AnalystData) -> MarketPath:
-    """Clear every hour again without any battery offers or bids.
-
-    Parameters
-    ----------
-    data : AnalystData
-        Observed data of one period.
-
-    Returns
-    -------
-    MarketPath
-        Counterfactual price and wind and solar dispatch in each hour,
-        with the observed availability.
-    """
-    return counterfactual_with_change(data, fleet_removed(data.battery_names))
-
-
 def counterfactual_with_change(
     data: AnalystData, change: OperationChange
 ) -> MarketPath:

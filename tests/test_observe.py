@@ -10,7 +10,7 @@ from batsim.config import SimConfig
 from batsim.inputs.days import InputDays
 from batsim.observe import AnalystData, observe
 from batsim.seeds import SeedBundle
-from batsim.simulate import SimResult, run_simulation
+from batsim.simulation.run import SimResult, run_simulation
 
 ROOT = Path(__file__).resolve().parents[1]
 ESTIMATORS = ROOT / "src" / "batsim" / "estimators"
@@ -146,5 +146,5 @@ def test_estimators_import_only_observable_data() -> None:
 
 def test_import_check_detects_a_violation(tmp_path: Path) -> None:
     leaky = tmp_path / "leaky.py"
-    leaky.write_text("from batsim.counterfactuals import x\n")
-    assert _batsim_imports(leaky) == {"batsim.counterfactuals"}
+    leaky.write_text("from batsim.simulation.counterfactuals import x\n")
+    assert _batsim_imports(leaky) == {"batsim.simulation.counterfactuals"}

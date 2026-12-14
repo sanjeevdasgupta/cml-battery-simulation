@@ -25,9 +25,9 @@ from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import read_processed
 from batsim.evaluation.realism import price_profiles, realism_table
-from batsim.scenarios import SCENARIOS, scenario_config
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import run_simulation
+from batsim.simulation.run import run_simulation
+from batsim.simulation.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
 

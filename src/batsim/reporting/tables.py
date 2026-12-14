@@ -1,13 +1,13 @@
-"""Appendix tables of the study's results.
+"""Tables of the Supplementary Material.
 
-Builds the content of every appendix table from the result files the
+Builds the content of every supplementary table from the result files the
 study's scripts write, with every number formatted as it is reported,
 and writes each table as a CSV file:
 
-- Tables A1 to A7, one per outcome: the performance of every
+- Tables S1 to S7, one per outcome: the performance of every
   estimator in every scenario against the true short-run effect.
-- Tables A8.1 to A8.7: group effects in S0 and S6.
-- Tables A9.1 to A9.7: fleet scaling in S0 and S6.
+- Tables S8.1 to S8.7: group effects in S0 and S6.
+- Tables S9.1 to S9.7: fleet scaling in S0 and S6.
 
 The performance measures are those of ``batsim.evaluation.metrics``.
 Each CSV file has one row above each scenario's rows, naming the
@@ -18,8 +18,8 @@ text file next to the tables.
 from __future__ import annotations
 
 import dataclasses
-import datetime
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +27,7 @@ import pandas as pd
 
 from batsim.evaluation.files import REPLICATIONS_SUFFIX
 from batsim.evaluation.group_and_marginal import FLEET_STEP
-from batsim.evaluation.labels import (
+from batsim.reporting.labels import (
     DEEP_DIVE,
     ESTIMATORS,
     EXACT,
@@ -137,12 +137,12 @@ class Block:
 
 @dataclasses.dataclass(frozen=True)
 class Table:
-    """One appendix table.
+    """One supplementary table.
 
     Attributes
     ----------
     name : str
-        Name of the table's file, such as ``"A1_solar_capture_price"``.
+        Name of the table's file, such as ``"S1_solar_capture_price"``.
     title : str
         Title, with the table's number.
     columns : tuple of str
@@ -184,8 +184,8 @@ class Section:
 
 
 @dataclasses.dataclass(frozen=True)
-class AppendixResults:
-    """Result tables the appendix is built from.
+class SupplementResults:
+    """Result files the Supplementary Material is built from.
 
     Attributes
     ----------
@@ -213,7 +213,7 @@ class AppendixResults:
     battery_mw: dict[str, float]
 
 
-def load_appendix_results(folder: Path, run: str) -> AppendixResults:
+def load_supplement_results(folder: Path, run: str) -> SupplementResults:
     """Read the result files of one configuration.
 
     Parameters
@@ -226,8 +226,8 @@ def load_appendix_results(folder: Path, run: str) -> AppendixResults:
 
     Returns
     -------
-    AppendixResults
-        The tables the appendix needs.
+    SupplementResults
+        The tables the Supplementary Material needs.
     """
 
     def read(scenarios: tuple[str, ...], suffix: str) -> pd.DataFrame:
@@ -241,7 +241,7 @@ def load_appendix_results(folder: Path, run: str) -> AppendixResults:
             ignore_index=True,
         )
 
-    return AppendixResults(
+    return SupplementResults(
         run=run,
         summary=read(tuple(SCENARIOS), "summary.csv"),
         group_summary=read(EXTENSION_SCENARIOS, "group_effects_summary.csv"),
@@ -260,12 +260,12 @@ def load_appendix_results(folder: Path, run: str) -> AppendixResults:
     )
 
 
-def appendix_sections(results: AppendixResults) -> list[Section]:
-    """Return every section of the appendix.
+def supplement_sections(results: SupplementResults) -> list[Section]:
+    """Return every section of the Supplementary Material.
 
     Parameters
     ----------
-    results : AppendixResults
+    results : SupplementResults
         Result tables of the run.
 
     Returns
@@ -276,12 +276,12 @@ def appendix_sections(results: AppendixResults) -> list[Section]:
     return [main_section(results), extension_section(results)]
 
 
-def main_section(results: AppendixResults) -> Section:
-    """Return Tables A1 to A7: performance by outcome and scenario.
+def main_section(results: SupplementResults) -> Section:
+    """Return Tables S1 to S7: performance by outcome and scenario.
 
     Parameters
     ----------
-    results : AppendixResults
+    results : SupplementResults
         Result tables of the run.
 
     Returns
@@ -317,8 +317,8 @@ def main_section(results: AppendixResults) -> Section:
             )
         tables.append(
             Table(
-                f"A{k}_{outcome}",
-                f"Table A{k}. {spec.title} ({spec.unit})",
+                f"S{k}_{outcome}",
+                f"Table S{k}. {spec.title} ({spec.unit})",
                 MAIN_COLUMNS,
                 tuple(blocks),
                 _note(
@@ -329,7 +329,7 @@ def main_section(results: AppendixResults) -> Section:
             )
         )
     return Section(
-        "Appendix: Monte Carlo results by outcome and scenario",
+        "Monte Carlo results by outcome and scenario",
         "Each table reports, for one outcome, the performance of every "
         "estimator in every scenario against the true short-run effect "
         f"of the battery fleet, over {n} replications per scenario. Bias "
@@ -339,18 +339,17 @@ def main_section(results: AppendixResults) -> Section:
         "Coverage is the share of replications whose 95% interval "
         "contains the true effect (Monte Carlo standard error about 2 "
         "points near 95%). E4 has zero standard error, so its coverage of "
-        "100% is trivial and its interval width is zero. "
-        + _run_sentence(results.run),
+        "100% is trivial and its interval width is zero.",
         tuple(tables),
     )
 
 
-def extension_section(results: AppendixResults) -> Section:
-    """Return Tables A8 and A9: group effects and fleet scaling.
+def extension_section(results: SupplementResults) -> Section:
+    """Return Tables S8 and S9: group effects and fleet scaling.
 
     Parameters
     ----------
-    results : AppendixResults
+    results : SupplementResults
         Result tables of the run.
 
     Returns
@@ -361,19 +360,20 @@ def extension_section(results: AppendixResults) -> Section:
     """
     n = _replications(results.group_summary)
     groups = [
-        group_table(results, outcome, f"A8.{k}")
+        group_table(results, outcome, f"S8.{k}")
         for k, outcome in enumerate(OUTCOMES, start=1)
     ]
     scaling = [
-        scaling_table(results, outcome, f"A9.{k}")
+        scaling_table(results, outcome, f"S9.{k}")
         for k, outcome in enumerate(OUTCOMES, start=1)
     ]
     names = " and ".join(EXTENSION_SCENARIOS)
     return Section(
-        "Appendix: Group effects and fleet scaling",
-        f"Tables A8 and A9 report the two extensions for {names}, with "
-        f"{n} replications each and the same performance measures as "
-        "Tables A1 to A7. Table A8 removes one battery group by storage "
+        "Group effects and fleet scaling",
+        "Tables S8 and S9 report the group effects and fleet scaling for "
+        f"{names}, with {n} replications each and the same performance "
+        "measures as "
+        "Tables S1 to S7. Table S8 removes one battery group by storage "
         "duration at a time. The direct effect keeps the other groups' "
         "plans and all offers fixed; E4 recovers it exactly, so its bias "
         "against the direct effect (zero) is not shown. The total effect "
@@ -381,33 +381,34 @@ def extension_section(results: AppendixResults) -> Section:
         "batteries re-plan and, in S6, thermal offers respond. The sum "
         "row adds the three groups replication by replication; intervals "
         "for sums are not computed, so coverage is not reported there. "
-        "Table A9 compares two quantities that E4 measures exactly from "
-        "data with the true marginal value: the change when the fleet "
-        f"grows by one step of {FLEET_STEP:g}× today's fleet (about "
+        "Table S9 compares two quantities that E4 measures exactly from "
+        "data with the true marginal value, which is the change when the "
+        f"fleet grows by one step of {FLEET_STEP:g}× today's fleet (about "
         f"{FLEET_STEP * sum(results.battery_mw.values()):,.0f} MW) and "
         "the market is simulated again. Proxy A is the effect of removing "
         "the whole fleet, with thermal offers fixed, divided by the fleet "
         "size. "
         "Proxy B scales every battery's observed hourly schedule up by "
         "one step, with nothing re-planning and offers fixed. All values "
-        "in Table A9 are per 100 MW of storage power, and each row is "
-        "the step starting from that fleet size. "
-        + _run_sentence(results.run),
+        "in Table S9 are per 100 MW of storage power, and each row is "
+        "the step starting from that fleet size.",
         (*groups, *scaling),
     )
 
 
-def group_table(results: AppendixResults, outcome: str, number: str) -> Table:
+def group_table(
+    results: SupplementResults, outcome: str, number: str
+) -> Table:
     """Return the group-effect table of one outcome.
 
     Parameters
     ----------
-    results : AppendixResults
+    results : SupplementResults
         Result tables of the run.
     outcome : str
         Outcome of the table.
     number : str
-        Table number, such as ``"A8.1"``.
+        Table number, such as ``"S8.1"``.
 
     Returns
     -------
@@ -454,7 +455,8 @@ def group_table(results: AppendixResults, outcome: str, number: str) -> Table:
         )
     return Table(
         f"{number}_group_effects_{outcome}",
-        f"Table {number}. Group effects: {spec.title} ({spec.unit})",
+        f"Table {number}. Group effects on {_subject(spec.title)} "
+        f"({spec.unit})",
         GROUP_COLUMNS,
         tuple(blocks),
         _note(
@@ -468,18 +470,18 @@ def group_table(results: AppendixResults, outcome: str, number: str) -> Table:
 
 
 def scaling_table(
-    results: AppendixResults, outcome: str, number: str
+    results: SupplementResults, outcome: str, number: str
 ) -> Table:
     """Return the fleet-scaling table of one outcome.
 
     Parameters
     ----------
-    results : AppendixResults
+    results : SupplementResults
         Result tables of the run.
     outcome : str
         Outcome of the table.
     number : str
-        Table number, such as ``"A9.1"``.
+        Table number, such as ``"S9.1"``.
 
     Returns
     -------
@@ -534,7 +536,8 @@ def scaling_table(
     unit = f"{spec.unit} per 100 MW of storage"
     return Table(
         f"{number}_fleet_scaling_{outcome}",
-        f"Table {number}. Fleet scaling: {spec.title} ({unit})",
+        f"Table {number}. Fleet scaling of the effect on "
+        f"{_subject(spec.title)} ({unit})",
         SCALING_COLUMNS,
         tuple(blocks),
         _note(
@@ -557,7 +560,7 @@ def write_tables(
     Parameters
     ----------
     sections : list of Section
-        Sections of the appendix.
+        Sections of the Supplementary Material.
     folder : pathlib.Path
         Output folder, created if missing.
     prefix : str
@@ -617,6 +620,185 @@ def table_frame(table: Table) -> pd.DataFrame:
         rows.append((block.header, *[""] * (len(columns) - 1)))
         rows.extend(block.rows)
     return pd.DataFrame(rows, columns=columns)
+
+
+LATEX_CHARACTERS = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "#": r"\#",
+    "_": r"\_",
+    "−": "$-$",
+    "–": "--",
+    "≤": r"$\le$",
+    "≥": r"$\ge$",
+    "×": r"$\times$",
+    ">": r"$>$",
+    "<": r"$<$",
+}
+"""Characters that LaTeX needs written differently."""
+
+
+def latex_text(text: str) -> str:
+    """Escape text for LaTeX.
+
+    Parameters
+    ----------
+    text : str
+        Plain text, possibly with the characters in
+        ``LATEX_CHARACTERS``.
+
+    Returns
+    -------
+    str
+        The text with those characters replaced.
+    """
+    return "".join(LATEX_CHARACTERS.get(char, char) for char in text)
+
+
+TABLE_REFERENCE = re.compile(
+    r"Tables? S\d+(?:\.\d+)?(?:(?:, | and | to )S\d+(?:\.\d+)?)*"
+)
+"""A mention of one or more supplementary tables, such as
+"Table S10" or "Tables S1 to S7"."""
+
+
+def table_label(number: str) -> str:
+    """Return the LaTeX label of a supplementary table.
+
+    A table family such as ``"Table S8"`` points to its first table,
+    S8.1.
+
+    Parameters
+    ----------
+    number : str
+        The table's number, with or without the word "Table", such as
+        ``"Table S8.1"``, ``"S10"`` or ``"S8"``.
+
+    Returns
+    -------
+    str
+        The label, such as ``"tbl-S8.1"``.
+    """
+    code = number.split()[-1]
+    if code in ("S8", "S9"):
+        code += ".1"
+    return f"tbl-{code}"
+
+
+def latex_paragraph(text: str) -> str:
+    r"""Escape a paragraph for LaTeX and link its table mentions.
+
+    Only the table numbers are linked, as in "Table S10" or "Tables S1
+    to S7", which is how Quarto's cross-references appear in the paper.
+
+    Parameters
+    ----------
+    text : str
+        Plain text that may mention supplementary tables.
+
+    Returns
+    -------
+    str
+        LaTeX code with a ``\hyperref`` for every table mentioned.
+    """
+
+    def link(match: re.Match[str]) -> str:
+        return re.sub(
+            r"S\d+(?:\.\d+)?",
+            lambda code: (
+                rf"\hyperref[{table_label(code.group(0))}]"
+                rf"{{{code.group(0)}}}"
+            ),
+            match.group(0),
+        )
+
+    return TABLE_REFERENCE.sub(link, latex_text(text))
+
+
+def latex_table(table: Table, caption: str | None = None) -> str:
+    """Typeset a table as a LaTeX ``longtable``.
+
+    The table keeps its own number in an unnumbered caption, so that
+    sub-tables such as S8.1 are numbered as in the CSV files; on later
+    pages the caption is shortened to the number. Groups
+    of columns get a spanning heading, each block a row with its
+    header in italics, and a total row is set in bold. The note follows
+    the table.
+
+    Parameters
+    ----------
+    table : Table
+        Table to typeset.
+    caption : str, optional
+        Caption to use instead of the table's title, such as the title
+        followed by the table's main takeaway.
+
+    Returns
+    -------
+    str
+        LaTeX code; needs the ``longtable``, ``booktabs``, ``caption``
+        and ``hyperref`` packages. The table is labelled with
+        ``table_label``, so that text can link to it.
+    """
+    n = len(table.columns)
+    head = [r"\toprule"]
+    if table.headings:
+        cells, rules, start = [], [], 1
+        for label, span in table.headings:
+            cells.append(
+                rf"\multicolumn{{{span}}}{{c}}{{{latex_text(label)}}}"
+                if label
+                else " & " * (span - 1)
+            )
+            if label:
+                rules.append(rf"\cmidrule(lr){{{start}-{start + span - 1}}}")
+            start += span
+        head += [" & ".join(cells) + r" \\", " ".join(rules)]
+    head += [
+        " & ".join(latex_text(column) for column in table.columns) + r" \\",
+        r"\midrule",
+    ]
+    number = table.title.split(". ")[0]
+    lines = [
+        r"\phantomsection\label{" + table_label(number) + "}",
+        r"\begin{longtable}{l" + "r" * (n - 1) + "}",
+        r"\caption*{" + latex_text(caption or table.title) + r"}\\",
+        *head,
+        r"\endfirsthead",
+        r"\caption*{" + latex_text(number) + r" (continued)}\\",
+        *head,
+        r"\endhead",
+    ]
+    for block in table.blocks:
+        lines.append(
+            rf"\multicolumn{{{n}}}{{l}}{{\textit{{{latex_text(block.header)}}}}}"
+            r" \\"
+        )
+        for k, row in enumerate(block.rows, start=1):
+            cells = [latex_text(cell) for cell in row]
+            if block.total_last and k == len(block.rows):
+                cells = [
+                    rf"\textbf{{{cell}}}" if cell else "" for cell in cells
+                ]
+            lines.append(" & ".join(cells) + r" \\")
+    lines += [
+        r"\bottomrule",
+        r"\end{longtable}",
+        r"\vspace{-0.8em}{\footnotesize " + latex_text(table.note) + "}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _subject(title: str) -> str:
+    """Turn an outcome's title into the subject of a phrase.
+
+    ``"Solar capture price"`` becomes ``"the solar capture price"`` and
+    ``"Curtailment"`` becomes ``"curtailment"``.
+    """
+    lower = title[0].lower() + title[1:]
+    return lower if lower == "curtailment" else f"the {lower}"
 
 
 def signed(value: float) -> str:
@@ -687,7 +869,7 @@ def _estimators(rows: pd.DataFrame) -> list[str]:
 def _main_row(
     row: pd.Series, estimator: str, spec: Outcome
 ) -> tuple[str, ...]:
-    """Return one estimator's cells in Tables A1 to A7."""
+    """Return one estimator's cells in Tables S1 to S7."""
     return (
         estimator_label(estimator),
         *_bias_cells(row, spec.scale, coverage=False),
@@ -711,7 +893,7 @@ def _bias_cells(
 
 
 def _group_sum_row(
-    results: AppendixResults, scenario: str, outcome: str, spec: Outcome
+    results: SupplementResults, scenario: str, outcome: str, spec: Outcome
 ) -> tuple[str, ...]:
     """Return the row with the sum over groups, per replication."""
     reps = results.group_replications
@@ -747,7 +929,7 @@ def _group_sum_row(
 
 
 def _fleet_effects(
-    results: AppendixResults, scenario: str, outcome: str, spec: Outcome
+    results: SupplementResults, scenario: str, outcome: str, spec: Outcome
 ) -> str:
     """Return the fleet effect, and its long-run value where it differs."""
     rows = results.summary[
@@ -774,12 +956,3 @@ def _note(text: str, outcome: str) -> str:
 def _replications(summary: pd.DataFrame) -> int:
     """Return the number of replications behind a summary."""
     return int(summary["n_replications"].max())
-
-
-def _run_sentence(run: str) -> str:
-    """Return a sentence naming the run, with its date if it has one."""
-    try:
-        date = datetime.date.fromisoformat(run[:10])
-    except ValueError:
-        return f"Results of the run {run}."
-    return f"Results from the run of {date.day} {date:%B %Y}."

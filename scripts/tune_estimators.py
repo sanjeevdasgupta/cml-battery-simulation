@@ -8,12 +8,12 @@ Usage::
 
 Compares settings of the load-based machine learning (E2a, E2b) and
 learned supply stack (E3) estimators on replications whose seeds the
-Monte Carlo study does not use, in every scenario (default: all).
-Each replication is simulated once and every setting is applied to
-it; settings are ranked by root mean squared error within each
-estimator (see ``batsim.evaluation.tuning``). Writes the estimates of every
-replication and the ranking to the output folder, named with today's
-date.
+Monte Carlo study does not use, in every scenario (default: all). Each
+replication is simulated once and every setting is applied to it;
+settings are ranked by root mean squared error within each estimator
+(see ``batsim.evaluation.tuning``). Writes the estimates of every
+replication and the ranking to the output folder, named with the
+configuration.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from batsim.config import load_config
 from batsim.data.prepare import read_processed
 from batsim.evaluation.files import replications_path, write_replications
 from batsim.evaluation.tuning import run_tuning, tuning_summary
-from batsim.scenarios import SCENARIOS, scenario_config
+from batsim.simulation.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -6,10 +6,6 @@ import pytest
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import (
-    with_fleet_scaled_fixed,
-    without_battery_fixed,
-)
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.evaluation.group_and_marginal import (
     AVERAGE,
@@ -34,7 +30,11 @@ from batsim.market.offers import PriceSteps, with_owners_scaled
 from batsim.observe import market_path, observe
 from batsim.outcomes import OUTCOMES, outcome_effects
 from batsim.seeds import SeedBundle
-from batsim.simulate import run_simulation
+from batsim.simulation.counterfactuals import (
+    with_fleet_scaled_fixed,
+    without_battery_fixed,
+)
+from batsim.simulation.run import run_simulation
 
 
 @pytest.fixture(scope="module")

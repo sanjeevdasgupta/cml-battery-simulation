@@ -18,9 +18,6 @@ The estimators, numbered by identification strategy:
 - E5 switchback experiment (design-based benchmark, not feasible in
   practice).
 
-The control-function variants of E2a and E2b are kept in the code as
-robustness checks but are not part of the default set.
-
 Each estimate is compared with both true effects. For the switchback
 benchmark, the part of its estimate caused by the fleet's operation
 carrying over between blocks, or anticipating the next block, is also
@@ -40,10 +37,6 @@ import pandas as pd
 
 from batsim.calibration.market import CalibratedMarket
 from batsim.config import SimConfig
-from batsim.counterfactuals import (
-    long_run_counterfactual,
-    short_run_counterfactual,
-)
 from batsim.estimators.base import Estimator
 from batsim.estimators.bid_based import BidBasedCounterfactual
 from batsim.estimators.ml_counterfactual import (
@@ -64,8 +57,12 @@ from batsim.inputs.days import InputDays
 from batsim.observe import market_path, observe
 from batsim.outcomes import outcome_effects
 from batsim.seeds import SeedBundle, replication_seed
-from batsim.simulate import SimResult, run_simulation
-from batsim.switchback import run_switchback
+from batsim.simulation.counterfactuals import (
+    long_run_counterfactual,
+    short_run_counterfactual,
+)
+from batsim.simulation.run import SimResult, run_simulation
+from batsim.simulation.switchback import run_switchback
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +121,6 @@ def build_estimators(config: SimConfig) -> list[Estimator]:
             MLCounterfactual(
                 boosting,
                 settings.confidence_level,
-                control_function=False,
                 model=model,
             )
             for model in (TREES, SPLINE)

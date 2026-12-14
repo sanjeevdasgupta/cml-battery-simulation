@@ -6,14 +6,14 @@ import pytest
 from batsim.calibration.market import CalibratedMarket
 from batsim.calibration.offer_response import forecast_residual_demand_mw
 from batsim.config import SimConfig
-from batsim.counterfactuals import (
-    long_run_counterfactual,
-    short_run_counterfactual,
-)
 from batsim.inputs.days import InputDays
 from batsim.market.offers import without_owners
 from batsim.seeds import SeedBundle
-from batsim.simulate import SimResult, plan_batteries, run_simulation
+from batsim.simulation.counterfactuals import (
+    long_run_counterfactual,
+    short_run_counterfactual,
+)
+from batsim.simulation.run import SimResult, plan_batteries, run_simulation
 
 TOLERANCE = 1e-6
 

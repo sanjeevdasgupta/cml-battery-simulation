@@ -31,7 +31,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from batsim.evaluation.figures import (
+from batsim.reporting.figures import (
     LIGHT,
     TEXT,
     TEXT_MUTED,
@@ -173,7 +173,7 @@ def save_schematic(folder: Path, prefix: str, bare: bool = False) -> Path:
         Prefix of the file name.
     bare : bool, default False
         Leave out the headline and the footnote (see
-        :func:`batsim.evaluation.figures.save_figure`).
+        :func:`batsim.reporting.figures.save_figure`).
 
     Returns
     -------

@@ -44,7 +44,7 @@ from matplotlib.transforms import Bbox
 from matplotlib.typing import RcKeyType
 
 from batsim.evaluation.files import REPLICATIONS_SUFFIX
-from batsim.evaluation.labels import (
+from batsim.reporting.labels import (
     DEEP_DIVE,
     ESTIMATORS,
     EXACT,

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from batsim.evaluation.schematic import (
+from batsim.reporting.schematic import (
     EVENING,
     MIDDAY,
     PRICE_CAP,

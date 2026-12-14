@@ -37,7 +37,7 @@ from batsim.config import SimConfig
 from batsim.inputs.days import InputDays
 from batsim.market.offers import without_owners
 from batsim.seeds import SeedBundle
-from batsim.simulate import (
+from batsim.simulation.run import (
     BatteryOperation,
     SimResult,
     ThermalConditions,

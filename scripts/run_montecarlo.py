@@ -6,7 +6,7 @@ Usage::
         [--estimators ID ...] [--replications N] [--workers N]
         [--out FOLDER]
 
-Runs one scenario (default S0, see ``batsim.scenarios``) and writes
+Runs one scenario (default S0, see ``batsim.simulation.scenarios``) and writes
 three files to the output folder, named with the configuration and the
 scenario (such as ``base_S0``): the result of every replication, the
 performance summary, and the run's metadata (time of the run,
@@ -47,7 +47,7 @@ from batsim.evaluation.montecarlo import (
     replace_estimators,
     run_monte_carlo,
 )
-from batsim.scenarios import SCENARIOS, scenario_config
+from batsim.simulation.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
 

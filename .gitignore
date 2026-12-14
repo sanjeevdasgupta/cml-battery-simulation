@@ -36,7 +36,7 @@ results/*
 # Files set aside for manual deletion
 0 Bin/
 
-# Quarto build files (the rendered paper/paper.pdf is kept)
+# Quarto build files (the rendered PDFs are kept)
 paper/*.tex
 paper/.quarto/
-paper/paper_files/
+paper/*_files/

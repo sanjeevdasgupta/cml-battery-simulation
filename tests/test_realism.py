@@ -14,7 +14,7 @@ from batsim.evaluation.realism import (
 )
 from batsim.inputs.days import InputDays
 from batsim.seeds import SeedBundle
-from batsim.simulate import SimResult, run_simulation
+from batsim.simulation.run import SimResult, run_simulation
 
 
 @pytest.fixture(scope="module")

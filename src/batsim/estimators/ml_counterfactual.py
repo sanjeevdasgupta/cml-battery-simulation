@@ -47,13 +47,7 @@ The trees take the regime as a categorical input.
 
 Each model is fitted directly, as in the literature. Battery load
 responds to prices and to supply shocks the analyst cannot see, so
-the fit is biased. A control-function variant is available as a
-robustness check (Petrin and Train, 2010, Journal of Marketing
-Research 47(1), 3-13; not part of the default set): a first stage
-predicts Q_t from R_t and the controls; its residual, which carries
-the part of battery load not explained by weather and demand, enters
-g as an extra input and is held at its observed value in the
-prediction without batteries.
+the fit is biased.
 
 Following Abrell, Kosch and Rausch (2021), who check that the
 counterfactual is "well covered by the observed distribution", each
@@ -157,8 +151,6 @@ class MLCounterfactual:
         Model and bootstrap settings.
     confidence_level : float
         Coverage of the confidence interval, between 0 and 1.
-    control_function : bool
-        Whether to add the first-stage residual as a control function.
     model : str
         ``"trees"`` (gradient-boosted trees) or ``"spline"``
         (monotone piecewise-linear additive model).
@@ -168,18 +160,15 @@ class MLCounterfactual:
         self,
         settings: BoostingSettings,
         confidence_level: float,
-        control_function: bool,
         model: str = TREES,
     ) -> None:
         if model not in (TREES, SPLINE):
             raise ValueError(f"unknown model {model!r}")
         self.settings = settings
         self.confidence_level = confidence_level
-        self.control_function = control_function
         self.model = model
         prefix = "ml" if model == TREES else "spline"
-        suffix = "control_function" if control_function else "counterfactual"
-        self.estimator_id = f"{prefix}_{suffix}"
+        self.estimator_id = f"{prefix}_counterfactual"
 
     def estimate(self, data: AnalystData) -> list[EstimateResult]:
         """Estimate the fleet's effect on every outcome.
@@ -279,18 +268,9 @@ class MLCounterfactual:
         """
         factual = np.column_stack([load[rows], controls[rows]])
         without = np.column_stack([residual[rows], controls[rows]])
-        extra: list[int] = []
-        if self.control_function:
-            first_stage = self._fit(
-                without, load[rows], [0] * (controls.shape[1] + 1)
-            )
-            control = load[rows] - first_stage(without)
-            factual = np.column_stack([factual, control])
-            without = np.column_stack([without, control])
-            extra = [0]
         changes = []
         for column, sign in enumerate(COMPONENT_SIGNS):
-            constraints = [sign] + [0] * controls.shape[1] + extra
+            constraints = [sign] + [0] * controls.shape[1]
             predict = self._fit(factual, components[rows, column], constraints)
             changes.append(predict(factual) - predict(without))
         change: FloatArray = np.column_stack(changes)
@@ -301,8 +281,8 @@ class MLCounterfactual:
     ) -> Predictor:
         """Fit the model.
 
-        Features are load, the hour, the linear controls, the regime
-        and, with a control function, the first-stage residual.
+        Features are load, the hour, the linear controls and the
+        regime.
         """
         if self.model == SPLINE:
             return _fit_spline(

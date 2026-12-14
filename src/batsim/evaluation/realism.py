@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from batsim.outcomes import EVENING_PEAK_HOURS
-from batsim.simulate import SimResult
+from batsim.simulation.run import SimResult
 from batsim.types import FloatArray
 
 MIDDAY_HOURS = (10, 11, 12, 13, 14, 15)

@@ -43,9 +43,11 @@ def test_outputs_alone_rebuild_the_paper() -> None:
     steps = module.plan(args)
     assert _scripts(steps)[:2] == [
         "summarise_results",
-        "write_appendix_tables",
+        "write_supplementary_tables",
     ]
-    assert steps[-1].command[:2] == ("quarto", "render")
+    assert [step.command[:2] for step in steps[-2:]] == [
+        ("quarto", "render")
+    ] * 2
 
 
 def test_some_estimators_leave_out_group_effects() -> None:
