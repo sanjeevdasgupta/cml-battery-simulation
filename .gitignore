@@ -18,7 +18,14 @@ data/processed/*
 !data/processed/coverage.csv
 !data/processed/renewable_offers.csv
 !data/processed/thermal_offers.csv
-results/
+# Results: the files the paper reads (named after the configuration,
+# replaced by each new run) with their tables and figures; runs written
+# to other folders, such as results/quick/, and logs are not committed.
+results/*
+!results/base_*
+!results/calibration/
+!results/figures/
+!results/tables/
 
 # Notebooks
 .ipynb_checkpoints/

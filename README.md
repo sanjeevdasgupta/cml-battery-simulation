@@ -30,6 +30,19 @@ strategy:
 Control-function variants of E2a and E2b remain in the code as a
 robustness check but are not run by default.
 
+## Contents
+
+- [Setup](#setup)
+- [Reproducing the paper](#reproducing-the-paper)
+- [Data](#data)
+- [Calibration](#calibration)
+- [Running the study](#running-the-study)
+- [Choosing the estimators' settings](#choosing-the-estimators-settings)
+- [Figures](#figures)
+- [Appendix tables](#appendix-tables)
+- [Paper](#paper)
+- [Layout](#layout)
+
 ## Setup
 
 Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
@@ -43,6 +56,51 @@ uv run mypy src       # type check
 
 Optional: `uv run pre-commit install` runs ruff and mypy before each
 commit. Exact package versions are pinned in `uv.lock`.
+
+## Reproducing the paper
+
+The results the paper reports are committed in `results/`: every
+replication of the main study, the group and marginal effects and the
+tuning, with their summaries, tables and figures. Result files are
+named with the configuration they were run with (`base_...` for
+`config/base.yaml`) and a new run replaces them, so the paper, tables
+and figures always read the latest results; earlier versions are in
+the git history, and each run's metadata file records when it ran. The
+results now committed are from the main study of 12 December 2026
+(E2a and E2b rerun on 14 December 2026 with their tuned settings), the
+group and marginal effects of 13 December 2026 and the tuning of
+14 December 2026. A full rerun takes several hours, so
+`scripts/run_all.py` runs the study in stages and can run any part of
+it:
+
+```bash
+# Tables, figures and the paper from the committed results (a minute)
+uv run --group paper python scripts/run_all.py --stages outputs
+
+# Every stage with 3 replications per scenario, written to
+# results/quick/, to check that the pipeline runs (about 40 minutes
+# on two cores)
+uv run python scripts/run_all.py --quick --workers 4
+
+# The whole study as configured (several hours)
+uv run --group paper python scripts/run_all.py --workers 4
+
+# Part of it, for example one estimator in two scenarios
+uv run python scripts/run_all.py --stages simulate --scenarios S0 S6 \
+    --estimators bid_based --replications 20
+```
+
+The stages are `data` (download and prepare the inputs; hours, and
+left out unless named, since the processed inputs are committed),
+`tune` (the estimators' settings), `simulate` (the Monte Carlo study,
+the group and marginal effects of S0 and S6, and the realism checks)
+and `outputs` (summaries rebuilt from the per-replication results,
+tables, figures and the paper). A run with
+`--estimators` replaces only those estimators' rows in the existing
+results. Runs meant only for checking, such as `--quick`, write to
+another folder (`--out`) so that they do not replace the results the
+paper reads; the paper is rendered only from `results/`. `--dry-run`
+prints the commands without running them.
 
 ## Data
 
@@ -136,6 +194,7 @@ This writes the comparison and the hourly price profiles to
 uv run python scripts/run_montecarlo.py                 # scenario S0
 uv run python scripts/run_montecarlo.py --scenario S3   # S0 to S6
 uv run python scripts/run_montecarlo.py other.yaml --out results/
+uv run python scripts/run_montecarlo.py --replications 10   # fewer
 ```
 
 The scenarios are defined in `batsim/scenarios.py`: S0 is the base,
@@ -149,8 +208,9 @@ drawn from within 15 days of the same date in either year of the
 data, with its demand, wind and solar availability and Victorian
 price carried over together.
 
-This writes three files to `results/`, named with the date and the
-configuration: every replication's true effect and estimates, a
+This writes three files to `results/`, named with the configuration
+and the scenario (such as `base_S0`), replacing those of an earlier
+run: every replication's true effect and estimates, a
 summary of each estimator's bias, error and coverage, and the run's
 metadata: hashes of the configuration and the hourly data, the seed,
 the package version, and the calibrated market components, such as
@@ -159,17 +219,21 @@ the thermal offer stack. For the switchback benchmark, the column
 batteries' operation carrying over between blocks or anticipating the
 next block.
 
-To rerun only some estimators and replace their rows in earlier
-results, keeping the other estimators' rows:
+`scripts/summarise_results.py` rebuilds every summary from the
+per-replication files, so a change to how results are summarised needs
+no new simulation. Besides bias, RMSE and coverage, each summary gives
+the share of replications whose estimate lies above and below the true
+effect, which shows whether an estimator errs in one direction.
+
+To rerun only some estimators, keeping the other estimators' rows:
 
 ```bash
 uv run python scripts/run_montecarlo.py --scenario S2 \
-    --estimators switchback \
-    --update results/2026-12-09_base_S2_replications.csv
+    --estimators switchback
 ```
 
-This rewrites that replications file and its summary, and adds the
-update to its metadata.
+This replaces the switchback rows in `results/base_S2_replications.csv.gz`,
+rewrites its summary, and adds the update to its metadata.
 
 ## Choosing the estimators' settings
 
@@ -194,19 +258,18 @@ ranking to `results/`.
 ## Figures
 
 ```bash
-uv run python scripts/plot_results.py 2026-12-12_base \
-    --extensions-run 2026-12-13_base
+uv run python scripts/plot_results.py
 ```
 
 This draws the schematic of how offers and bids set the price with
 and without batteries (`batsim/evaluation/schematic.py`) and the
 study's six results figures from the result files whose names start
-with the given prefix and writes them as PNG files to
+with `base_` (or another configuration's name, given as an argument)
+and writes them as PNG files to
 `results/figures/` (see `batsim/evaluation/figures.py`). It needs the
 main study's summaries of all scenarios (S0 to S6) and, for S6, its
 replications and the results of
-`scripts/run_group_and_marginal.py --scenario S6`, which
-`--extensions-run` points to when it has its own prefix. The headlines
+`scripts/run_group_and_marginal.py --scenario S6`. The headlines
 state the findings of the runs of 12 and 13 December 2026; check them
 against any new run. Text is set in Times, to match the paper: Times
 New Roman where installed, else the STIX font that ships with
@@ -215,11 +278,10 @@ matplotlib.
 ## Appendix tables
 
 ```bash
-uv run python scripts/write_appendix_tables.py 2026-12-12_base \
-    --extensions-run 2026-12-13_base
+uv run python scripts/write_appendix_tables.py
 ```
 
-This writes the appendix tables of the same run to `results/tables/`,
+This writes the appendix tables to `results/tables/`,
 one CSV file per table with every number formatted as reported:
 Tables A1 to A7 with every estimator's performance by outcome and
 scenario, and Tables A8 and A9 with the group effects and fleet
@@ -237,11 +299,10 @@ figures from `results/figures/paper/`, drawn without headlines and
 footnotes because the paper's captions carry them:
 
 ```bash
-uv run python scripts/plot_results.py 2026-12-12_base \
-    --extensions-run 2026-12-13_base --bare --out results/figures/paper
+uv run python scripts/plot_results.py --bare --out results/figures/paper
 ```
 
-and builds Table A1 from `results/2026-12-12_base_realism.csv` (see
+and builds Table A1 from `results/base_realism.csv` (see
 `scripts/check_realism.py`). Rendering needs Quarto
 (<https://quarto.org>) with a LaTeX installation
 (`quarto install tinytex`) and the `paper` dependency group:
@@ -259,6 +320,5 @@ uv run --group paper quarto render paper/paper.qmd
 | `src/batsim/` | The simulation and estimation package |
 | `tests/` | Unit and integration tests |
 | `scripts/` | Entry points: download and prepare data, calibrate, run the study |
-| `notebooks/` | Exploration and figures |
 | `paper/` | The paper: Quarto source, references and rendered PDF |
 | `data/`, `results/` | Data and results; only the processed hourly data are under version control |

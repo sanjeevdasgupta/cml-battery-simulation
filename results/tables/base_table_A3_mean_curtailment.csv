@@ -1,0 +1,65 @@
+﻿Estimator,Bias (MCSE),Rel. bias,RMSE,Coverage (%),Mean CI width
+S0: Base  (true effect −27.61 MW),,,,,
+E1 Naive regression,+24.45 (0.63),−89%,25.24,0,5.18
+"E2a Load-based ML, trees",+1.94 (0.26),−7%,3.23,88,10.40
+"E2b Load-based ML, spline",−0.81 (0.35),+3%,3.57,87,11.27
+E3a Supply stack,+5.32 (0.40),−19%,6.63,55,10.18
+"E3b Supply stack, commitment",+5.51 (0.41),−20%,6.86,55,10.17
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.27 (3.36),−1%,33.41,89,114.81
+S1: Thermal outages  (true effect −27.70 MW),,,,,
+E1 Naive regression,+24.33 (0.64),−88%,25.14,0,5.23
+"E2a Load-based ML, trees",+1.94 (0.26),−7%,3.24,90,10.38
+"E2b Load-based ML, spline",−0.84 (0.35),+3%,3.58,87,11.33
+E3a Supply stack,+5.22 (0.39),−19%,6.53,56,10.16
+"E3b Supply stack, commitment",+5.37 (0.41),−19%,6.73,57,10.18
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.27 (3.36),−1%,33.41,89,114.80
+S1b: Price shocks  (true effect −27.61 MW),,,,,
+E1 Naive regression,+24.81 (0.64),−90%,25.61,0,4.57
+"E2a Load-based ML, trees",+1.83 (0.25),−7%,3.10,91,10.43
+"E2b Load-based ML, spline",−1.25 (0.35),+5%,3.74,83,10.95
+E3a Supply stack,+4.36 (0.51),−16%,6.71,79,14.36
+"E3b Supply stack, commitment",+4.86 (0.51),−18%,7.00,76,14.76
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.25 (3.35),−1%,33.35,89,114.82
+S2: Thermal offer response  (true effect −27.84 MW),,,,,
+E1 Naive regression,+26.79 (0.68),−96%,27.64,0,3.74
+"E2a Load-based ML, trees",+2.25 (0.25),−8%,3.37,87,10.62
+"E2b Load-based ML, spline",−0.43 (0.34),+2%,3.38,89,11.60
+E3a Supply stack,+6.14 (0.39),−22%,7.27,51,10.27
+"E3b Supply stack, commitment",+6.50 (0.42),−23%,7.73,48,10.27
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.22 (3.36),−1%,33.43,90,114.78
+S3: Reserves (FCAS)  (true effect −28.23 MW),,,,,
+E1 Naive regression,+24.91 (0.65),−88%,25.73,0,5.38
+"E2a Load-based ML, trees",+1.88 (0.26),−7%,3.16,88,10.50
+"E2b Load-based ML, spline",−1.07 (0.36),+4%,3.71,86,11.31
+E3a Supply stack,+5.16 (0.39),−18%,6.48,58,10.32
+"E3b Supply stack, commitment",+5.33 (0.41),−19%,6.73,58,10.33
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.17 (3.36),−1%,33.39,90,114.70
+S4: Real forecasts  (true effect −27.37 MW),,,,,
+E1 Naive regression,+23.37 (0.65),−85%,24.24,0,5.27
+"E2a Load-based ML, trees",+0.39 (0.23),−1%,2.29,96,10.15
+"E2b Load-based ML, spline",−1.62 (0.33),+6%,3.65,80,11.06
+E3a Supply stack,+3.81 (0.28),−14%,4.72,64,9.80
+"E3b Supply stack, commitment",+3.90 (0.29),−14%,4.83,63,9.78
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.32 (3.33),−1%,33.09,91,114.62
+S5: Steeper supply curve  (true effect −27.79 MW),,,,,
+E1 Naive regression,+23.99 (0.64),−86%,24.81,0,5.43
+"E2a Load-based ML, trees",+1.81 (0.26),−7%,3.16,91,10.47
+"E2b Load-based ML, spline",−1.15 (0.35),+4%,3.69,86,11.29
+E3a Supply stack,+4.79 (0.39),−17%,6.17,61,10.35
+"E3b Supply stack, commitment",+4.93 (0.41),−18%,6.38,63,10.58
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.30 (3.36),−1%,33.43,89,114.88
+"S6: Closest to the real market (S1, S1b, S2, S3 and S4 combined)  (true effect −28.50 MW)",,,,,
+E1 Naive regression,+26.88 (0.65),−94%,27.64,0,3.39
+"E2a Load-based ML, trees",+1.55 (0.31),−5%,3.47,88,10.36
+"E2b Load-based ML, spline",−0.35 (0.36),+1%,3.56,86,10.90
+E3a Supply stack,+4.56 (0.45),−16%,6.38,70,14.21
+"E3b Supply stack, commitment",+4.73 (0.45),−17%,6.53,68,14.31
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.49 (3.31),−2%,32.95,90,113.93

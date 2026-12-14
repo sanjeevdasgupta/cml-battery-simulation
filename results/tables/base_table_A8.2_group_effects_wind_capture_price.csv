@@ -1,0 +1,11 @@
+﻿Group,True effects: True direct,True effects: True total,E4 against the total effect: Bias (MCSE),E4 against the total effect: Rel. bias,E3a against the direct effect: Bias (MCSE),E3a against the direct effect: Rel. bias,E3a against the direct effect: Cov. (%),E3a against the total effect: Bias (MCSE),E3a against the total effect: Rel. bias,E3a against the total effect: Cov. (%)
+S0: Base  (fleet effect +0.54 AUD/MWh),,,,,,,,,,
+≤1.5 h (494 MW),−1.15,+0.90,−2.05 (0.13),−227%,+2.01 (0.18),−175%,48,−0.04 (0.13),−4%,71
+1.5–3 h (646 MW),−0.32,+2.99,−3.31 (0.18),−111%,+3.40 (0.38),< −999%,59,+0.09 (0.30),+3%,74
+>3 h (120 MW),−1.80,+1.16,−2.96 (0.14),−256%,+2.80 (0.16),−156%,13,−0.16 (0.10),−13%,79
+Sum of groups,−3.27,+5.05,−8.32 (0.42),−165%,+8.21 (0.70),−251%,–,−0.11 (0.50),−2%,–
+"S6: Closest to the real market (S1, S1b, S2, S3 and S4 combined)  (fleet effect +3.81 AUD/MWh; +5.48 with thermal offers responding)",,,,,,,,,,
+≤1.5 h (494 MW),+0.65,+0.42,+0.24 (0.07),+57%,+0.86 (0.15),+131%,72,+1.09 (0.16),+262%,71
+1.5–3 h (646 MW),+2.55,+2.83,−0.28 (0.11),−10%,+1.98 (0.50),+78%,78,+1.70 (0.53),+60%,76
+>3 h (120 MW),+0.37,+0.30,+0.07 (0.09),+23%,+1.17 (0.15),+314%,63,+1.24 (0.17),+410%,59
+Sum of groups,+3.58,+3.55,+0.03 (0.17),+1%,+4.01 (0.76),+112%,–,+4.03 (0.81),+114%,–

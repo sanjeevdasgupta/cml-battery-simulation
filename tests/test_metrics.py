@@ -55,6 +55,21 @@ def test_exact_estimator_has_zero_bias_and_full_coverage() -> None:
     assert row["coverage"] == 1.0
 
 
+def test_shares_above_and_below_the_truth() -> None:
+    results = _results([1.0, 1.0, 1.0, 1.0], [2.0, 2.0, 0.5, 1.0], 0.1)
+    row = summarise(results).iloc[0]
+    assert row["share_above_truth"] == pytest.approx(0.5)
+    assert row["share_below_truth"] == pytest.approx(0.25)
+
+
+def test_exact_estimator_is_on_neither_side() -> None:
+    truth = [1e6 / 3, 2.0]
+    estimate = [1e6 / 3 + 1e-12, 2.0]
+    row = summarise(_results(truth, estimate, 0.0)).iloc[0]
+    assert row["share_above_truth"] == 0.0
+    assert row["share_below_truth"] == 0.0
+
+
 def test_one_row_per_outcome_and_estimator() -> None:
     first = _results([1.0, 2.0], [1.0, 2.0], 0.5)
     second = first.assign(estimator="other")

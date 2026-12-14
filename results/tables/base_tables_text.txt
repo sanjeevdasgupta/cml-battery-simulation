@@ -1,0 +1,70 @@
+Appendix: Monte Carlo results by outcome and scenario
+
+Each table reports, for one outcome, the performance of every estimator in every scenario against the true short-run effect of the battery fleet, over 100 replications per scenario. Bias is the mean of estimate minus true effect, with its Monte Carlo standard error (MCSE) in brackets; relative bias divides it by the mean true effect. RMSE is the root mean squared error. Coverage is the share of replications whose 95% interval contains the true effect (Monte Carlo standard error about 2 points near 95%). E4 has zero standard error, so its coverage of 100% is trivial and its interval width is zero. Results of the run base.
+
+Table A1. Solar capture price (AUD/MWh)
+Note: Effects against the true short-run effect; 100 replications per scenario.
+
+Table A2. Wind capture price (AUD/MWh)
+Note: Effects against the true short-run effect; 100 replications per scenario. The true effects on the wind capture price are close to zero, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.
+
+Table A3. Curtailment (MW)
+Note: Effects against the true short-run effect; 100 replications per scenario.
+
+Table A4. Renewable revenue per MWh of available wind and solar output (AUD/MWh)
+Note: Effects against the true short-run effect; 100 replications per scenario.
+
+Table A5. Average price (AUD/MWh)
+Note: Effects against the true short-run effect; 100 replications per scenario.
+
+Table A6. Evening peak price (18:00 to 21:00) (AUD/MWh)
+Note: Effects against the true short-run effect; 100 replications per scenario.
+
+Table A7. Share of hours with a negative price (percentage points)
+Note: Effects against the true short-run effect; 100 replications per scenario. Values are in percentage points. The true effects are about one percentage point, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.
+
+Appendix: Group effects and fleet scaling
+
+Tables A8 and A9 report the two extensions for S0 and S6, with 100 replications each and the same performance measures as Tables A1 to A7. Table A8 removes one battery group by storage duration at a time. The direct effect keeps the other groups' plans and all offers fixed; E4 recovers it exactly, so its bias against the direct effect (zero) is not shown. The total effect simulates the market again without the group, so the other batteries re-plan and, in S6, thermal offers respond. The sum row adds the three groups replication by replication; intervals for sums are not computed, so coverage is not reported there. Table A9 compares two quantities that E4 measures exactly from data with the true marginal value: the change when the fleet grows by one step of 0.25× today's fleet (about 315 MW) and the market is simulated again. Proxy A is the effect of removing the whole fleet, with thermal offers fixed, divided by the fleet size. Proxy B scales every battery's observed hourly schedule up by one step, with nothing re-planning and offers fixed. All values in Table A9 are per 100 MW of storage power, and each row is the step starting from that fleet size. Results of the run base.
+
+Table A8.1. Group effects: Solar capture price (AUD/MWh)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect.
+
+Table A8.2. Group effects: Wind capture price (AUD/MWh)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect. The true effects on the wind capture price are close to zero, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.
+
+Table A8.3. Group effects: Curtailment (MW)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect.
+
+Table A8.4. Group effects: Renewable revenue per MWh of available wind and solar output (AUD/MWh)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect.
+
+Table A8.5. Group effects: Average price (AUD/MWh)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect.
+
+Table A8.6. Group effects: Evening peak price (18:00 to 21:00) (AUD/MWh)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect.
+
+Table A8.7. Group effects: Share of hours with a negative price (percentage points)
+Note: 100 replications per scenario. E4 against the total effect equals the direct effect minus the total effect. Values are in percentage points. The true effects are about one percentage point, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.
+
+Table A9.1. Fleet scaling: Solar capture price (AUD/MWh per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value.
+
+Table A9.2. Fleet scaling: Wind capture price (AUD/MWh per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value. The true effects on the wind capture price are close to zero, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.
+
+Table A9.3. Fleet scaling: Curtailment (MW per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value.
+
+Table A9.4. Fleet scaling: Renewable revenue per MWh of available wind and solar output (AUD/MWh per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value.
+
+Table A9.5. Fleet scaling: Average price (AUD/MWh per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value.
+
+Table A9.6. Fleet scaling: Evening peak price (18:00 to 21:00) (AUD/MWh per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value.
+
+Table A9.7. Fleet scaling: Share of hours with a negative price (percentage points per 100 MW of storage)
+Note: 100 replications per scenario. "Minus true" is the proxy minus the true marginal value; "Rel." divides it by the true marginal value. E3a columns report bias against the proxy E3a estimates, not against the true marginal value. Values are in percentage points. The true effects are about one percentage point, so relative values are not meaningful for this outcome; values beyond ±999% are truncated.

@@ -9,13 +9,12 @@ For each scenario (default: all), simulates ``N`` periods with the
 Monte Carlo seeds and compares market statistics with the real ones on
 the same historical days (see ``batsim.evaluation.realism``). Writes
 the comparison and the hourly price profiles to the output folder,
-named with today's date.
+named with the configuration.
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
 import logging
 from pathlib import Path
 
@@ -106,7 +105,7 @@ def main() -> None:
         )
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = f"{datetime.date.today().isoformat()}_{args.config.stem}"
+    prefix = args.config.stem
     table = pd.concat(tables, ignore_index=True)
     table.to_csv(args.out / f"{prefix}_realism.csv", index=False)
     pd.concat(profiles).to_csv(args.out / f"{prefix}_price_profiles.csv")

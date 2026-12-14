@@ -43,6 +43,7 @@ from matplotlib.text import Text
 from matplotlib.transforms import Bbox
 from matplotlib.typing import RcKeyType
 
+from batsim.evaluation.files import REPLICATIONS_SUFFIX
 from batsim.evaluation.labels import (
     DEEP_DIVE,
     ESTIMATORS,
@@ -205,21 +206,16 @@ class StudyResults:
     battery_mw: dict[str, float]
 
 
-def load_results(
-    folder: Path, run: str, extensions_run: str | None = None
-) -> StudyResults:
-    """Read the result files of one run.
+def load_results(folder: Path, run: str) -> StudyResults:
+    """Read the result files of one configuration.
 
     Parameters
     ----------
     folder : pathlib.Path
         Folder with the result files.
     run : str
-        Prefix shared by the run's files, such as
-        ``"2026-12-12_base"``.
-    extensions_run : str, optional
-        Prefix of the group-effect and fleet-scaling files, when they
-        come from a separate run; by default ``run``.
+        Prefix shared by the result files: the name of the
+        configuration, such as ``"base"``.
 
     Returns
     -------
@@ -236,17 +232,16 @@ def load_results(
         ignore_index=True,
     )
     prefix = folder / f"{run}_{DEEP_DIVE}"
-    extensions = folder / f"{extensions_run or run}_{DEEP_DIVE}"
     metadata = json.loads(
-        Path(f"{extensions}_group_and_marginal_metadata.json").read_text(
+        Path(f"{prefix}_group_and_marginal_metadata.json").read_text(
             encoding="utf-8"
         )
     )
     return StudyResults(
         summary=summary,
-        replications=pd.read_csv(f"{prefix}_replications.csv"),
-        fleet_scaling=pd.read_csv(f"{extensions}_fleet_scaling_summary.csv"),
-        group_effects=pd.read_csv(f"{extensions}_group_effects_summary.csv"),
+        replications=pd.read_csv(f"{prefix}{REPLICATIONS_SUFFIX}"),
+        fleet_scaling=pd.read_csv(f"{prefix}_fleet_scaling_summary.csv"),
+        group_effects=pd.read_csv(f"{prefix}_group_effects_summary.csv"),
         battery_mw=battery_mw(metadata),
     )
 

@@ -3,20 +3,22 @@
 Usage::
 
     uv run python scripts/run_montecarlo.py [CONFIG] [--scenario NAME]
-        [--estimators ID ...] [--workers N] [--out FOLDER]
-    uv run python scripts/run_montecarlo.py [CONFIG] --scenario NAME
-        --estimators ID ... --update REPLICATIONS_CSV
+        [--estimators ID ...] [--replications N] [--workers N]
+        [--out FOLDER]
 
 Runs one scenario (default S0, see ``batsim.scenarios``) and writes
-three files to the output folder, named with today's date and the
-scenario: the result of every replication, the performance summary,
-and the run's metadata (configuration and data hashes, seed, package
-version, and the calibrated market components). ``--estimators``
-applies only the named estimators. With ``--update``, their rows
-replace those in an earlier replications file of the same scenario;
-that file and its summary are rewritten, and the update is added to
-its metadata. Effects of battery groups and of the marginal MW are
-run by ``scripts/run_group_and_marginal.py``.
+three files to the output folder, named with the configuration and the
+scenario (such as ``base_S0``): the result of every replication, the
+performance summary, and the run's metadata (time of the run,
+configuration and data hashes, seed, package version, and the calibrated
+market components). Files of an earlier run of the same configuration
+and scenario are replaced; earlier versions are kept by git.
+``--replications`` overrides the configured number of replications.
+``--estimators`` applies only the named estimators: if the output folder
+already holds results of the scenario, their rows replace those
+estimators' rows there, the other estimators' rows are kept, and the
+update is added to the metadata. Effects of battery groups and of the
+marginal MW are run by ``scripts/run_group_and_marginal.py``.
 """
 
 from __future__ import annotations
@@ -35,6 +37,11 @@ import batsim
 from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import hourly_inputs_path, read_processed
+from batsim.evaluation.files import (
+    REPLICATIONS_SUFFIX,
+    replications_path,
+    write_replications,
+)
 from batsim.evaluation.metrics import summarise
 from batsim.evaluation.montecarlo import (
     replace_estimators,
@@ -67,13 +74,13 @@ def main() -> None:
         "--estimators",
         nargs="+",
         metavar="ID",
-        help="apply only these estimators (default: all)",
+        help="apply only these estimators and replace their rows in "
+        "earlier results of the scenario (default: all)",
     )
     parser.add_argument(
-        "--update",
-        type=Path,
-        metavar="REPLICATIONS_CSV",
-        help="replace these estimators' rows in an earlier results file",
+        "--replications",
+        type=int,
+        help="replications (default: as configured)",
     )
     parser.add_argument(
         "--workers",
@@ -89,28 +96,31 @@ def main() -> None:
         help="output folder (default: results/)",
     )
     args = parser.parse_args()
-    if args.update is not None and args.estimators is None:
-        parser.error("--update needs --estimators")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     config = scenario_config(load_config(args.config), args.scenario)
+    if args.replications is not None:
+        config = dataclasses.replace(
+            config,
+            monte_carlo=dataclasses.replace(
+                config.monte_carlo, n_replications=args.replications
+            ),
+        )
     processed = read_processed(config.data, ROOT)
     market = calibrate_market(config, processed)
     days = build_input_days(config, processed)
     results = run_monte_carlo(
         config, market, days, args.estimators, args.workers
     )
-    if args.update is not None:
-        _update(args.update, results, args)
+    prefix = f"{args.config.stem}_{args.scenario}"
+    earlier = replications_path(args.out, prefix)
+    if args.estimators is not None and earlier.exists():
+        _update(earlier, results, args)
         return
     summary = summarise(results)
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = (
-        f"{datetime.date.today().isoformat()}_{args.config.stem}"
-        f"_{args.scenario}"
-    )
-    results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
+    write_replications(results, replications_path(args.out, prefix))
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
     data_file = hourly_inputs_path(config.data, ROOT)
     metadata = {
@@ -139,14 +149,14 @@ def _update(
     Parameters
     ----------
     replications_csv : Path
-        Earlier replications file, named ``<prefix>_replications.csv``
+        Earlier replications file, named ``<prefix>_replications.csv.gz``
         next to ``<prefix>_summary.csv`` and ``<prefix>_metadata.json``.
     results : pandas.DataFrame
         New results of the estimators to replace.
     args : argparse.Namespace
         Parsed arguments, for the configuration file and scenario.
     """
-    prefix = replications_csv.name.removesuffix("_replications.csv")
+    prefix = replications_csv.name.removesuffix(REPLICATIONS_SUFFIX)
     folder = replications_csv.parent
     metadata_file = folder / f"{prefix}_metadata.json"
     metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
@@ -157,7 +167,7 @@ def _update(
         )
     updated = replace_estimators(pd.read_csv(replications_csv), results)
     summary = summarise(updated)
-    updated.to_csv(replications_csv, index=False)
+    write_replications(updated, replications_csv)
     summary.to_csv(folder / f"{prefix}_summary.csv", index=False)
     metadata.setdefault("updates", []).append(
         {

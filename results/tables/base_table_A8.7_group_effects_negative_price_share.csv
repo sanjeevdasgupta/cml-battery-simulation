@@ -1,0 +1,11 @@
+﻿Group,True effects: True direct,True effects: True total,E4 against the total effect: Bias (MCSE),E4 against the total effect: Rel. bias,E3a against the direct effect: Bias (MCSE),E3a against the direct effect: Rel. bias,E3a against the direct effect: Cov. (%),E3a against the total effect: Bias (MCSE),E3a against the total effect: Rel. bias,E3a against the total effect: Cov. (%)
+S0: Base  (fleet effect −0.96 percentage points),,,,,,,,,,
+≤1.5 h (494 MW),−0.27,−0.26,−0.01 (0.02),+4%,−0.57 (0.03),+212%,38,−0.58 (0.04),+223%,42
+1.5–3 h (646 MW),−0.56,−0.68,+0.13 (0.02),−19%,−0.97 (0.05),+174%,37,−0.84 (0.05),+123%,49
+>3 h (120 MW),−0.21,−0.20,0.00 (0.02),+1%,−0.65 (0.05),+313%,48,−0.65 (0.04),+317%,40
+Sum of groups,−1.03,−1.15,+0.12 (0.04),−10%,−2.18 (0.12),+212%,–,−2.07 (0.12),+180%,–
+"S6: Closest to the real market (S1, S1b, S2, S3 and S4 combined)  (fleet effect −1.90 percentage points; −1.65 with thermal offers responding)",,,,,,,,,,
+≤1.5 h (494 MW),−0.20,−0.04,−0.16 (0.04),+448%,−0.20 (0.05),+100%,63,−0.36 (0.04),+996%,76
+1.5–3 h (646 MW),−0.79,−0.62,−0.17 (0.04),+27%,−0.44 (0.08),+56%,66,−0.61 (0.06),+98%,65
+>3 h (120 MW),−0.13,−0.12,−0.01 (0.03),+12%,−0.25 (0.04),+185%,82,−0.26 (0.04),+220%,80
+Sum of groups,−1.12,−0.78,−0.34 (0.09),+44%,−0.89 (0.16),+79%,–,−1.23 (0.13),+159%,–

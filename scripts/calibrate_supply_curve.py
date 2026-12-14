@@ -7,14 +7,13 @@ Usage::
 Fits the cubic, quadratic and piecewise-linear price curves with day
 fixed effects to the data period, prints their fit statistics
 next to the observed prices, and writes two files to the output
-folder, named with today's date: the statistics, and the fitted
+folder, named with the configuration: the statistics, and the fitted
 coefficients with their segment breakpoints.
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -90,7 +89,7 @@ def main() -> None:
     )
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = f"{datetime.date.today().isoformat()}_supply_curve"
+    prefix = "supply_curve"
     statistics.to_csv(args.out / f"{prefix}_statistics.csv")
     coefficients.to_csv(args.out / f"{prefix}_coefficients.csv", index=False)
     print(f"Data period {data.period_start} to {data.period_end}")

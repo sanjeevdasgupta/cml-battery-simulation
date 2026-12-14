@@ -1,0 +1,192 @@
+{
+  "config_file": "/Users/sanjeevdasgupta/Documents/Hertie/Fall 2026/Causal Machine Learning/cml-battery-simulation/config/base.yaml",
+  "config_sha256": "425d8b0de1a5c2cfe3bc97b0729b9434909c8e64f41e671fa93305cd7161abe3",
+  "scenario": "S0",
+  "data_file": "data/processed/hourly_inputs.csv",
+  "data_sha256": "f8874005534812fc3d17c5ec80558b34b7e8fcdf768897823307b0c5b8943dbc",
+  "base_seed": 20261208,
+  "n_replications": 100,
+  "package_version": "0.1.0",
+  "run_at": "2026-12-13T19:47:31",
+  "calibrated_market": {
+    "thermal": {
+      "must_run_mw": 40.0,
+      "blocks": [
+        {
+          "name": "thermal_1",
+          "capacity_mw": 39.99899999999997,
+          "price_start_aud_per_mwh": 14.69566674863303,
+          "price_end_aud_per_mwh": 31.554916659089955
+        },
+        {
+          "name": "thermal_2",
+          "capacity_mw": 33.22700000000009,
+          "price_start_aud_per_mwh": 31.554916659089955,
+          "price_end_aud_per_mwh": 54.68193973386026
+        },
+        {
+          "name": "thermal_3",
+          "capacity_mw": 118.5930000000001,
+          "price_start_aud_per_mwh": 54.68193973386026,
+          "price_end_aud_per_mwh": 87.09794619253212
+        },
+        {
+          "name": "thermal_4",
+          "capacity_mw": 150.9984999999999,
+          "price_start_aud_per_mwh": 87.09794619253212,
+          "price_end_aud_per_mwh": 123.71961135199528
+        },
+        {
+          "name": "thermal_5",
+          "capacity_mw": 201.1615,
+          "price_start_aud_per_mwh": 123.71961135199528,
+          "price_end_aud_per_mwh": 123.71961135199543
+        },
+        {
+          "name": "thermal_6",
+          "capacity_mw": 310.1914999999999,
+          "price_start_aud_per_mwh": 123.71961135199543,
+          "price_end_aud_per_mwh": 123.71961135199543
+        },
+        {
+          "name": "thermal_7",
+          "capacity_mw": 1122.8935,
+          "price_start_aud_per_mwh": 123.71961135199543,
+          "price_end_aud_per_mwh": 1401.256389501938
+        },
+        {
+          "name": "thermal_8",
+          "capacity_mw": 836.9360000000001,
+          "price_start_aud_per_mwh": 1401.256389501938,
+          "price_end_aud_per_mwh": 2353.4540119461512
+        }
+      ]
+    },
+    "thermal_unit_capacities_mw": [
+      255.0,
+      50.0,
+      210.0,
+      127.0,
+      0.65,
+      1.0,
+      0.717,
+      57.0,
+      57.0,
+      57.0,
+      50.0,
+      50.0,
+      21.0,
+      105.0,
+      204.0,
+      55.0,
+      23.0,
+      522.0,
+      65.0,
+      29.5,
+      25.0,
+      29.5,
+      25.0,
+      128.0,
+      150.0,
+      69.0,
+      21.0,
+      21.0,
+      21.0,
+      1.0,
+      210.0,
+      210.0,
+      210.0
+    ],
+    "interconnector": {
+      "import_margin_aud_per_mwh": 2.868000000000009,
+      "export_margin_aud_per_mwh": 1.5115000000000052,
+      "limit_scale": 1.0
+    },
+    "renewables": {
+      "wind_prices_aud_per_mwh": [
+        -968.9,
+        -957.6,
+        -953.3,
+        -929.7,
+        -184.21,
+        -94.98,
+        -30.65,
+        -19.37,
+        -9.69,
+        -2.75
+      ],
+      "solar_prices_aud_per_mwh": [
+        -995.2,
+        -972.5,
+        -960.8,
+        -956.5,
+        -44.12,
+        -22.8,
+        -11.05,
+        -3.98,
+        16738.75,
+        19741.75
+      ]
+    },
+    "batteries": [
+      {
+        "name": "batteries_up_to_1.5h",
+        "power_mw": 494.28999999999996,
+        "energy_mwh": 521.2,
+        "round_trip_efficiency": 0.85,
+        "soc_min_share": 0.05,
+        "soc_max_share": 0.95,
+        "initial_soc_share": 0.5,
+        "degradation_cost_aud_per_mwh": 103.1,
+        "quadratic_degradation_factor": 0.1
+      },
+      {
+        "name": "batteries_1.5_to_3h",
+        "power_mw": 646.0,
+        "energy_mwh": 1357.0,
+        "round_trip_efficiency": 0.85,
+        "soc_min_share": 0.05,
+        "soc_max_share": 0.95,
+        "initial_soc_share": 0.5,
+        "degradation_cost_aud_per_mwh": 103.1,
+        "quadratic_degradation_factor": 0.1
+      },
+      {
+        "name": "batteries_over_3h",
+        "power_mw": 120.0,
+        "energy_mwh": 480.0,
+        "round_trip_efficiency": 0.85,
+        "soc_min_share": 0.05,
+        "soc_max_share": 0.95,
+        "initial_soc_share": 0.5,
+        "degradation_cost_aud_per_mwh": 103.1,
+        "quadratic_degradation_factor": 0.1
+      }
+    ],
+    "offer_response": {
+      "group_edges_mw": [
+        -679.6297999999999,
+        -324.72860000000003,
+        -64.52120000000005,
+        143.0890000000002,
+        338.534,
+        529.0697999999999,
+        731.3407999999998,
+        948.5968,
+        1203.9478
+      ],
+      "shifts_mw": [
+        -322.125,
+        -322.125,
+        -322.125,
+        -302.125,
+        -218.125,
+        -91.875,
+        47.875,
+        243.875,
+        457.875,
+        828.875
+      ]
+    }
+  }
+}

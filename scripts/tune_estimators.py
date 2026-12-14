@@ -19,7 +19,6 @@ date.
 from __future__ import annotations
 
 import argparse
-import datetime
 import logging
 from pathlib import Path
 
@@ -28,6 +27,7 @@ import pandas as pd
 from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import read_processed
+from batsim.evaluation.files import replications_path, write_replications
 from batsim.evaluation.tuning import run_tuning, tuning_summary
 from batsim.scenarios import SCENARIOS, scenario_config
 
@@ -92,8 +92,8 @@ def main() -> None:
     summary = tuning_summary(results)
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = f"{datetime.date.today().isoformat()}_{args.config.stem}_tuning"
-    results.to_csv(args.out / f"{prefix}_replications.csv", index=False)
+    prefix = f"{args.config.stem}_tuning"
+    write_replications(results, replications_path(args.out, prefix))
     summary.to_csv(args.out / f"{prefix}_summary.csv", index=False)
     logger.info("\n%s", summary.round(2).to_string(index=False))
 

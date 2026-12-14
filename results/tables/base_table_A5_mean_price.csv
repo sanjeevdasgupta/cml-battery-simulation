@@ -1,0 +1,65 @@
+﻿Estimator,Bias (MCSE),Rel. bias,RMSE,Coverage (%),Mean CI width
+S0: Base  (true effect +14.07 AUD/MWh),,,,,
+E1 Naive regression,−14.30 (2.06),−102%,24.97,1,0.44
+"E2a Load-based ML, trees",−12.54 (1.65),−89%,20.64,9,10.85
+"E2b Load-based ML, spline",−12.73 (1.81),−90%,22.03,9,10.59
+E3a Supply stack,+1.75 (0.89),+12%,9.05,88,30.89
+"E3b Supply stack, commitment",+1.37 (0.89),+10%,8.94,85,31.22
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−0.77 (2.32),−5%,23.08,91,80.73
+S1: Thermal outages  (true effect +9.06 AUD/MWh),,,,,
+E1 Naive regression,−9.31 (2.33),−103%,24.95,1,0.50
+"E2a Load-based ML, trees",−9.05 (1.86),−100%,20.58,12,12.76
+"E2b Load-based ML, spline",−9.24 (1.97),−102%,21.71,13,13.38
+E3a Supply stack,+4.57 (0.90),+50%,10.01,87,33.70
+"E3b Supply stack, commitment",+4.45 (0.89),+49%,9.94,89,34.13
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−0.78 (2.70),−9%,26.83,92,93.65
+S1b: Price shocks  (true effect +14.87 AUD/MWh),,,,,
+E1 Naive regression,−16.74 (1.68),−113%,23.62,9,4.08
+"E2a Load-based ML, trees",−17.81 (2.00),−120%,26.70,26,26.08
+"E2b Load-based ML, spline",−15.86 (1.87),−107%,24.48,14,16.91
+E3a Supply stack,+1.79 (1.18),+12%,11.84,72,33.32
+"E3b Supply stack, commitment",+2.08 (1.24),+14%,12.53,70,33.40
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−2.63 (3.82),−18%,38.10,95,139.64
+S2: Thermal offer response  (true effect +20.14 AUD/MWh),,,,,
+E1 Naive regression,−20.49 (1.64),−102%,26.16,0,0.45
+"E2a Load-based ML, trees",−15.57 (1.35),−77%,20.58,10,7.95
+"E2b Load-based ML, spline",−15.91 (1.42),−79%,21.29,6,7.47
+E3a Supply stack,+0.86 (1.06),+4%,10.63,71,29.37
+"E3b Supply stack, commitment",+1.39 (0.93),+7%,9.40,71,27.90
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.69 (1.84),+3%,18.32,92,64.50
+S3: Reserves (FCAS)  (true effect +14.25 AUD/MWh),,,,,
+E1 Naive regression,−14.51 (2.05),−102%,25.06,0,0.47
+"E2a Load-based ML, trees",−12.60 (1.64),−88%,20.64,8,10.85
+"E2b Load-based ML, spline",−12.76 (1.80),−90%,22.03,7,10.55
+E3a Supply stack,+1.62 (0.83),+11%,8.43,87,30.83
+"E3b Supply stack, commitment",+1.13 (0.92),+8%,9.19,85,31.03
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−0.74 (2.32),−5%,23.08,91,80.78
+S4: Real forecasts  (true effect +19.60 AUD/MWh),,,,,
+E1 Naive regression,−19.64 (1.97),−100%,27.75,1,0.49
+"E2a Load-based ML, trees",−17.36 (1.49),−89%,22.84,11,10.13
+"E2b Load-based ML, spline",−19.60 (1.74),−100%,26.16,10,8.76
+E3a Supply stack,−2.75 (0.39),−14%,4.79,94,25.59
+"E3b Supply stack, commitment",−3.04 (0.40),−16%,5.00,94,25.63
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−0.72 (2.32),−4%,23.09,93,80.75
+S5: Steeper supply curve  (true effect +7.98 AUD/MWh),,,,,
+E1 Naive regression,−8.23 (2.42),−103%,25.45,0,0.51
+"E2a Load-based ML, trees",−8.89 (1.90),−111%,20.88,12,13.76
+"E2b Load-based ML, spline",−8.47 (2.09),−106%,22.45,12,13.71
+E3a Supply stack,+5.20 (1.05),+65%,11.71,84,36.26
+"E3b Supply stack, commitment",+5.19 (1.09),+65%,12.04,89,36.66
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),−0.78 (2.76),−10%,27.44,90,95.21
+"S6: Closest to the real market (S1, S1b, S2, S3 and S4 combined)  (true effect +23.90 AUD/MWh)",,,,,
+E1 Naive regression,−25.94 (1.54),−109%,30.12,5,4.41
+"E2a Load-based ML, trees",−19.94 (1.46),−83%,24.67,12,13.63
+"E2b Load-based ML, spline",−22.65 (1.58),−95%,27.56,3,10.69
+E3a Supply stack,−3.67 (0.84),−15%,9.17,84,29.10
+"E3b Supply stack, commitment",−3.02 (0.88),−13%,9.24,85,28.74
+E4 Bid-based re-clearing,0.00 (0.00),0%,0.00,100,0.00
+E5 Switchback (benchmark),+0.17 (3.55),+1%,35.37,98,132.39

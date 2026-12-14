@@ -18,6 +18,10 @@ import pandas as pd
 COVERAGE_TOLERANCE = 1e-9
 """Numerical slack when checking whether an interval contains the truth."""
 
+SIDE_TOLERANCE = 1e-9
+"""Relative slack below which an estimate counts as equal to the truth,
+so that exact estimators (E4) are neither above nor below it."""
+
 
 DEFAULT_GROUPS = ("outcome", "horizon", "estimator")
 """Columns the main study's results are summarised by."""
@@ -45,7 +49,10 @@ def summarise(
         One row per group with the ``by`` columns and
         ``n_replications``, ``mean_true_effect``, ``mean_estimate``,
         ``bias``, ``bias_mcse``, ``relative_bias``, ``error_sd``,
-        ``rmse``, ``coverage``, ``coverage_mcse``, ``mean_ci_width``,
+        ``rmse``, ``share_above_truth``, ``share_below_truth`` (shares
+        of replications whose estimate is above or below the true
+        effect, which show whether an estimator errs in one
+        direction), ``coverage``, ``coverage_mcse``, ``mean_ci_width``,
         ``mean_runtime_s``, ``mean_extrapolated_share`` and
         ``mean_carryover_bias`` (not a number where the column is
         absent).
@@ -67,6 +74,7 @@ def _measures(group: pd.DataFrame) -> dict[str, float]:
         truth - COVERAGE_TOLERANCE <= group["ci_high"].to_numpy()
     )
     coverage = float(covered.mean())
+    slack = SIDE_TOLERANCE * np.maximum(1.0, np.abs(truth))
     mean_truth = float(truth.mean())
     bias = float(error.mean())
     return {
@@ -78,6 +86,8 @@ def _measures(group: pd.DataFrame) -> dict[str, float]:
         "relative_bias": bias / mean_truth if mean_truth else float("nan"),
         "error_sd": error_sd,
         "rmse": float(np.sqrt(np.mean(error**2))),
+        "share_above_truth": float((error > slack).mean()),
+        "share_below_truth": float((error < -slack).mean()),
         "coverage": coverage,
         "coverage_mcse": float(np.sqrt(coverage * (1 - coverage) / n)),
         "mean_ci_width": float(

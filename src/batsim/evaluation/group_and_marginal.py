@@ -90,6 +90,18 @@ PER_MW = 100.0
 SCALED_UP = "scaled_up"
 """Name of the change scaling every battery's operation up."""
 
+GROUP_SUMMARY_BY = ("battery", "outcome", "target", "estimator")
+"""Columns the group effects are summarised by."""
+
+SCALING_SUMMARY_BY = (
+    "fleet_factor",
+    "outcome",
+    "quantity",
+    "target",
+    "estimator",
+)
+"""Columns the fleet-scaling results are summarised by."""
+
 GROUP_COLUMNS = (
     "replication",
     "seed",

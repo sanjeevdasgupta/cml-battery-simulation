@@ -64,7 +64,7 @@ def days(base_config: SimConfig, processed: ProcessedData) -> InputDays:
     return build_input_days(base_config, processed)
 
 
-SYNTHETIC_RUN = "2026-12-12_test"
+SYNTHETIC_RUN = "test"
 """Prefix of the synthetic result files."""
 SYNTHETIC_BATTERIES = {
     "batteries_up_to_1.5h": 494.0,
@@ -136,7 +136,7 @@ def write_synthetic_results(folder: Path) -> None:
             for estimator in estimators
         )
         replications.to_csv(
-            f"{prefix}_group_effects_replications.csv", index=False
+            f"{prefix}_group_effects_replications.csv.gz", index=False
         )
         pd.DataFrame(
             {
@@ -183,7 +183,7 @@ def write_synthetic_results(folder: Path) -> None:
         Path(f"{prefix}_group_and_marginal_metadata.json").write_text(
             json.dumps(metadata), encoding="utf-8"
         )
-    deep = folder / f"{SYNTHETIC_RUN}_S6_replications.csv"
+    deep = folder / f"{SYNTHETIC_RUN}_S6_replications.csv.gz"
     pd.DataFrame(
         {
             "replication": replication,

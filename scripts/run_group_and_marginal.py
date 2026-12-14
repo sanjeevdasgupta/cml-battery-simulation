@@ -30,20 +30,16 @@ import batsim
 from batsim.calibration.market import build_input_days, calibrate_market
 from batsim.config import load_config
 from batsim.data.prepare import hourly_inputs_path, read_processed
-from batsim.evaluation.group_and_marginal import run_group_and_marginal
+from batsim.evaluation.files import replications_path, write_replications
+from batsim.evaluation.group_and_marginal import (
+    GROUP_SUMMARY_BY,
+    SCALING_SUMMARY_BY,
+    run_group_and_marginal,
+)
 from batsim.evaluation.metrics import summarise
 from batsim.scenarios import SCENARIOS, scenario_config
 
 ROOT = Path(__file__).resolve().parents[1]
-
-GROUP_SUMMARY_BY = ("battery", "outcome", "target", "estimator")
-SCALING_SUMMARY_BY = (
-    "fleet_factor",
-    "outcome",
-    "quantity",
-    "target",
-    "estimator",
-)
 
 logger = logging.getLogger("run_group_and_marginal")
 
@@ -94,16 +90,13 @@ def main() -> None:
     )
 
     args.out.mkdir(parents=True, exist_ok=True)
-    prefix = (
-        f"{datetime.date.today().isoformat()}_{args.config.stem}"
-        f"_{args.scenario}"
-    )
+    prefix = f"{args.config.stem}_{args.scenario}"
     for name, results, by in (
         ("group_effects", groups, GROUP_SUMMARY_BY),
         ("fleet_scaling", scaling, SCALING_SUMMARY_BY),
     ):
-        results.to_csv(
-            args.out / f"{prefix}_{name}_replications.csv", index=False
+        write_replications(
+            results, replications_path(args.out, f"{prefix}_{name}")
         )
         summarise(results, by).to_csv(
             args.out / f"{prefix}_{name}_summary.csv", index=False
