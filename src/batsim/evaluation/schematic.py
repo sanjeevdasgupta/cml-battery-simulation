@@ -32,13 +32,14 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from batsim.evaluation.figures import (
-    DPI,
     LIGHT,
     TEXT,
     TEXT_MUTED,
+    TEXT_SCALE,
     clean_axes,
     figure_style,
     finish_figure,
+    save_figure,
 )
 
 Offer = tuple[str, float, float]
@@ -105,7 +106,7 @@ def bidding_schematic() -> Figure:
         panel, where discharging shifts supply.
     """
     with figure_style():
-        fig, axes = plt.subplots(1, 2, figsize=(13, 5.4), sharey=True)
+        fig, axes = plt.subplots(1, 2, figsize=(13, 7.0), sharey=True)
         _midday_panel(axes[0])
         _evening_panel(axes[1])
         axes[0].set_ylabel("Offer or bid price (AUD/MWh)")
@@ -161,7 +162,7 @@ def bidding_schematic() -> Figure:
     return fig
 
 
-def save_schematic(folder: Path, prefix: str) -> Path:
+def save_schematic(folder: Path, prefix: str, bare: bool = False) -> Path:
     """Draw the schematic and save it as a PNG file.
 
     Parameters
@@ -170,6 +171,9 @@ def save_schematic(folder: Path, prefix: str) -> Path:
         Output folder, created if missing.
     prefix : str
         Prefix of the file name.
+    bare : bool, default False
+        Leave out the headline and the footnote (see
+        :func:`batsim.evaluation.figures.save_figure`).
 
     Returns
     -------
@@ -177,10 +181,8 @@ def save_schematic(folder: Path, prefix: str) -> Path:
         The file written.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    fig = bidding_schematic()
     path = folder / f"{prefix}_{FILE_NAME}.png"
-    fig.savefig(path, dpi=DPI)
-    plt.close(fig)
+    save_figure(bidding_schematic(), path, bare)
     return path
 
 
@@ -230,21 +232,25 @@ def _midday_panel(ax: Axes) -> None:
     _shift_arrow(ax, load + 20, charged - 20, 2500)
     ax.text(
         load - 40,
-        2500,
+        4500,
         "batteries charging\nadd to demand:\ndemand shifts right",
         ha="right",
         va="center",
-        fontsize=8,
+        fontsize=8 * TEXT_SCALE,
         color=BATTERY,
     )
     ax.text(
-        charged + 30, 300, "Demand with\nbatteries", fontsize=8, va="center"
+        charged + 30,
+        200,
+        "Demand with\nbatteries",
+        fontsize=8 * TEXT_SCALE,
+        va="center",
     )
     ax.text(
         load - 30,
-        300,
+        200,
         "Demand without\nbatteries",
-        fontsize=8,
+        fontsize=8 * TEXT_SCALE,
         va="center",
         ha="right",
         color=TEXT_MUTED,
@@ -281,7 +287,14 @@ def _evening_panel(ax: Axes) -> None:
         lw=1.4,
         zorder=4,
     )
-    ax.text(load - 30, 7000, "Demand", fontsize=8, va="center", ha="right")
+    ax.text(
+        load + 30,
+        7000,
+        "Demand",
+        fontsize=8 * TEXT_SCALE,
+        va="center",
+        ha="left",
+    )
     # From where the first wind step starts without to where it starts with.
     start = float(EVENING[0][1])
     _shift_arrow(ax, start, start + DISCHARGE_MW, -260)
@@ -291,7 +304,7 @@ def _evening_panel(ax: Axes) -> None:
         "batteries discharging\nadd to supply:\nsupply shifts right",
         ha="left",
         va="bottom",
-        fontsize=8,
+        fontsize=8 * TEXT_SCALE,
         color=BATTERY,
     )
     _equilibrium(
@@ -386,7 +399,7 @@ def _equilibrium(
         textcoords="offset points",
         ha="left" if offset[0] > 0 else "right",
         va="center",
-        fontsize=8.5,
+        fontsize=8.5 * TEXT_SCALE,
         color=colour,
         arrowprops={"arrowstyle": "-", "color": colour, "lw": 0.8},
     )
@@ -399,12 +412,12 @@ def _frame(ax: Axes, title: str, max_mw: float) -> None:
     ax.set_yticks(
         [PRICE_FLOOR, -100, 0, 100, 1000, PRICE_CAP],
         [
-            f"{_number(PRICE_FLOOR)}\n(floor)",
+            f"{_number(PRICE_FLOOR)} (floor)",
             _number(-100),
             "0",
             "100",
             "1,000",
-            f"{_number(PRICE_CAP)}\n(cap)",
+            f"{_number(PRICE_CAP)} (cap)",
         ],
     )
     ax.set_xlim(0, max_mw)

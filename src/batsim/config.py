@@ -482,7 +482,9 @@ class MLCounterfactualConfig:
     spline_knots : int
         Number of interior knots of the spline variant's load term.
     regime_min_days : int
-        Fewest days in a supply regime.
+        Fewest days in a supply regime of the trees (E2a).
+    spline_regime_min_days : int
+        Fewest days in a supply regime of the spline (E2b).
     """
 
     n_estimators: int
@@ -494,6 +496,7 @@ class MLCounterfactualConfig:
     seed: int
     spline_knots: int
     regime_min_days: int
+    spline_regime_min_days: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -757,7 +760,8 @@ class SimConfig:
             and ml.bootstrap_replications >= 2
             and 1 <= ml.bootstrap_block_days <= self.simulation.n_days
             and ml.spline_knots >= 1
-            and 1 <= ml.regime_min_days <= self.simulation.n_days,
+            # A minimum longer than half the period gives one regime.
+            and min(ml.regime_min_days, ml.spline_regime_min_days) >= 1,
             "invalid estimators.ml_counterfactual settings",
         )
         _require(

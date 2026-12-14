@@ -35,9 +35,12 @@ from typing import Any, Literal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib import font_manager
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
+from matplotlib.text import Text
+from matplotlib.transforms import Bbox
 from matplotlib.typing import RcKeyType
 
 from batsim.evaluation.labels import (
@@ -91,15 +94,44 @@ PROXY_A = "#7f9cbf"
 PROXY_B = "#c08a5b"
 GROUP_SHADES = ("#c9d6e4", "#8eabc8", "#4f739a")
 
+TEXT_SCALE = 1.5
+"""Factor on every text size: the figures are drawn about twice as wide
+as they are printed."""
+
+
+def installed_fonts(families: Sequence[str]) -> list[str]:
+    """Return the font families that matplotlib can find, in order.
+
+    Listing only installed fonts keeps matplotlib from warning about
+    the missing ones each time it lays out text.
+
+    Parameters
+    ----------
+    families : sequence of str
+        Font family names, most wanted first.
+
+    Returns
+    -------
+    list of str
+        The installed families among them; all of them if none is
+        installed, so that matplotlib falls back to its default.
+    """
+    names = {font.name for font in font_manager.fontManager.ttflist}
+    return [family for family in families if family in names] or list(families)
+
+
 STYLE: dict[RcKeyType, Any] = {
-    "font.size": 9,
-    # Calibri Light where installed, to match the paper's text; Carlito
-    # has the same metrics and DejaVu Sans ships with matplotlib.
-    "font.family": ["Calibri", "Carlito", "DejaVu Sans"],
-    "font.weight": 300,
+    "font.size": 9 * TEXT_SCALE,
+    # Times, to match the paper's text: Times New Roman where installed
+    # (macOS, Windows), else STIX, a Times design that ships with
+    # matplotlib. The fonts are named rather than set through the generic
+    # "serif" family, which matplotlib resolves again when a figure is
+    # saved, after these settings have been reset.
+    "font.family": installed_fonts(["Times New Roman", "STIXGeneral"]),
+    "mathtext.fontset": "stix",
     "axes.edgecolor": GRID,
     "axes.labelcolor": TEXT_MUTED,
-    "axes.titlesize": 10,
+    "axes.titlesize": 10 * TEXT_SCALE,
     "xtick.color": TEXT_MUTED,
     "ytick.color": TEXT,
     "text.color": TEXT,
@@ -107,8 +139,18 @@ STYLE: dict[RcKeyType, Any] = {
 """Matplotlib settings shared by every figure."""
 DPI = 200
 """Resolution of the saved figures."""
-FOOTNOTE_CHARS = 215
+FOOTNOTE_CHARS = round(215 / TEXT_SCALE)
 """Characters per footnote line at the figures' width."""
+LINE_SPACING = 1.0
+"""Spacing of the lines of multi-line labels, as a multiple of the font
+size (matplotlib's default is 1.2)."""
+GAP_POINTS = 10.0
+"""Space between the panels and the headline, legends and footnote."""
+MIN_PANEL_HEIGHT = 0.2
+"""Least share of the figure's height left to the panels' plotting area."""
+HEADLINE_ID = "headline"
+FOOTNOTE_ID = "footnote"
+"""Ids of the headline and footnote, so that they can be left out."""
 RELATIVE_CUT = 150.0
 """Relative bias and error beyond this percentage are drawn cut."""
 ACCEPTABLE_BIAS = 10.0
@@ -224,7 +266,7 @@ def bias_overview(results: StudyResults) -> Figure:
     """
     wind = _true_effect(results.summary, "wind_capture_price", "S0")
     with figure_style():
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4.6), sharey=True)
+        fig, axes = plt.subplots(1, 3, figsize=(14, 6.2), sharey=True)
         for ax, (title, outcome) in zip(axes, PRIMARY, strict=True):
             _range_panel(
                 ax,
@@ -266,7 +308,7 @@ def coverage_overview(results: StudyResults) -> Figure:
         One panel per primary outcome.
     """
     with figure_style():
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4.6), sharey=True)
+        fig, axes = plt.subplots(1, 3, figsize=(14, 6.2), sharey=True)
         for ax, (title, outcome) in zip(axes, PRIMARY, strict=True):
             _range_panel(
                 ax,
@@ -306,7 +348,7 @@ def bias_and_noise(results: StudyResults) -> Figure:
         effect.
     """
     with figure_style():
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4.6), sharey=True)
+        fig, axes = plt.subplots(1, 3, figsize=(14, 6.2), sharey=True)
         for ax, (title, outcome) in zip(axes, PRIMARY, strict=True):
             rows = _scenario_rows(results.summary, outcome, DEEP_DIVE)
             truth = rows["mean_true_effect"].astype(float)[EXACT]
@@ -367,11 +409,12 @@ def short_vs_long_run(results: StudyResults) -> Figure:
     """
     outcomes = (*PRIMARY, EVENING_PEAK)
     with figure_style():
-        fig, axes = plt.subplots(1, 4, figsize=(15, 4.8), sharey=True)
+        fig, axes = plt.subplots(1, 4, figsize=(15, 6.4), sharey=True)
         for ax, (title, outcome) in zip(axes, outcomes, strict=True):
             truth = _error_spread_panel(ax, results.replications, outcome)
+            short = title.replace(" per MWh available", "")
             ax.set_title(
-                f"{title}\n(short-run effect {_signed(truth, 1)})", loc="left"
+                f"{short}\n(short-run effect {_signed(truth, 1)})", loc="left"
             )
         _legend(fig, axes[0], columns=3)
         finish_figure(
@@ -404,7 +447,7 @@ def marginal_effects(results: StudyResults) -> Figure:
     exact = results.fleet_scaling[results.fleet_scaling["estimator"] == EXACT]
     fleet_mw = sum(results.battery_mw.values())
     with figure_style():
-        fig, axes = plt.subplots(1, 2, figsize=(13, 5.2))
+        fig, axes = plt.subplots(1, 2, figsize=(13, 6.8))
         for ax, (title, outcome, sign, unit) in zip(
             axes, BENEFITS, strict=True
         ):
@@ -439,7 +482,7 @@ def marginal_effects(results: StudyResults) -> Figure:
                 f"proxy B {ratio_b:.1f}× the true value",
                 xy=(1.0, truth.loc[1.0]),
                 xytext=(1.12, 1.05 * max(proxy_a.loc[1.0], proxy_b.loc[1.0])),
-                fontsize=8,
+                fontsize=8 * TEXT_SCALE,
                 color=TEXT_MUTED,
                 arrowprops={"arrowstyle": "-", "color": TEXT_MUTED, "lw": 0.8},
             )
@@ -478,7 +521,7 @@ def group_effects(results: StudyResults) -> Figure:
     groups = results.group_effects[results.group_effects["estimator"] == EXACT]
     adapted: dict[str, float] = {}
     with figure_style():
-        fig, axes = plt.subplots(1, 2, figsize=(13, 5.0), sharey=True)
+        fig, axes = plt.subplots(1, 2, figsize=(13, 6.6), sharey=True)
         for ax, (title, outcome, sign, unit) in zip(
             axes, BENEFITS, strict=True
         ):
@@ -517,7 +560,7 @@ def group_effects(results: StudyResults) -> Figure:
             ncol=len(handles),
             frameon=False,
             title="Battery groups by storage duration:",
-            title_fontsize=8.5,
+            title_fontsize=8.5 * TEXT_SCALE,
             alignment="left",
         )
         adapted_text = " and ".join(
@@ -550,8 +593,32 @@ FIGURES: dict[str, Callable[[StudyResults], Figure]] = {
 """Every figure, by the name its file is saved under."""
 
 
+def save_figure(fig: Figure, path: Path, bare: bool = False) -> None:
+    """Save a figure as a PNG file, optionally without its annotations.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Figure to save; it is closed afterwards.
+    path : pathlib.Path
+        File to write.
+    bare : bool, default False
+        Leave out the headline and the footnote and crop the space they
+        took, for a document that carries them in its own caption.
+    """
+    if bare:
+        for artist in fig.findobj(
+            lambda a: a.get_gid() in (HEADLINE_ID, FOOTNOTE_ID)
+        ):
+            artist.set_visible(False)
+        fig.savefig(path, dpi=DPI, bbox_inches="tight", pad_inches=0.05)
+    else:
+        fig.savefig(path, dpi=DPI)
+    plt.close(fig)
+
+
 def save_figures(
-    results: StudyResults, folder: Path, prefix: str
+    results: StudyResults, folder: Path, prefix: str, bare: bool = False
 ) -> list[Path]:
     """Draw every figure and save it as a PNG file.
 
@@ -563,6 +630,8 @@ def save_figures(
         Output folder, created if missing.
     prefix : str
         Prefix of the file names, such as the run's prefix.
+    bare : bool, default False
+        Leave out headlines and footnotes (see :func:`save_figure`).
 
     Returns
     -------
@@ -572,10 +641,8 @@ def save_figures(
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
     for name, draw in FIGURES.items():
-        fig = draw(results)
         path = folder / f"{prefix}_{name}.png"
-        fig.savefig(path, dpi=DPI)
-        plt.close(fig)
+        save_figure(draw(results), path, bare)
         paths.append(path)
     return paths
 
@@ -678,6 +745,10 @@ def finish_figure(
 ) -> None:
     """Add the headline and footnote and fit the panels between them.
 
+    The headline, the figure's legends and the footnote are measured
+    once drawn, so that the panels never run into them whatever the
+    text size.
+
     Parameters
     ----------
     fig : matplotlib.figure.Figure
@@ -688,17 +759,57 @@ def finish_figure(
         Footnote saying what is shown, wrapped to the figure's width.
     top, left, bottom : float
         Edges of the area the panels are fitted into, as shares of the
-        figure.
+        figure; ``top`` is lowered and ``bottom`` raised as far as the
+        headline, legends and footnote need.
     """
-    fig.suptitle(headline, x=0.01, ha="left", fontsize=12)
-    fig.text(
+    # Times-style fonts have tall lines; tighten multi-line labels.
+    for text in fig.findobj(Text):
+        text.set_linespacing(LINE_SPACING)
+    renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    gap = GAP_POINTS / (fig.get_figheight() * 72)
+
+    def extent(artist: Any) -> Any:
+        return artist.get_window_extent(renderer).transformed(
+            fig.transFigure.inverted()
+        )
+
+    title = fig.suptitle(
+        # The headline is set 1.5 times larger than the footnote.
+        "\n".join(textwrap.wrap(headline, round(FOOTNOTE_CHARS / 1.5))),
+        x=0.01,
+        y=0.99,
+        ha="left",
+        va="top",
+        fontsize=12 * TEXT_SCALE,
+        gid=HEADLINE_ID,
+    )
+    upper = extent(title).y0 - gap
+    for legend in fig.legends:
+        legend.set_bbox_to_anchor((0.01, upper), transform=fig.transFigure)
+        upper = extent(legend).y0 - gap
+    footnote = fig.text(
         0.01,
         0.01,
         "\n".join(textwrap.wrap(note, FOOTNOTE_CHARS)),
         color=TEXT_MUTED,
-        fontsize=8,
+        fontsize=8 * TEXT_SCALE,
+        gid=FOOTNOTE_ID,
     )
-    fig.tight_layout(rect=(left, bottom, 1, top), w_pad=3.5)
+    lower = max(bottom, extent(footnote).y1 + gap)
+    upper = min(top, upper)
+    fig.tight_layout(rect=(left, lower, 1, upper), w_pad=3.5)
+    # tight_layout also makes room for the headline, which is already
+    # outside the rectangle; stretch the panels to its edges instead.
+    panels = [ax.get_tightbbox(renderer) for ax in fig.axes]
+    reach = Bbox.union([box for box in panels if box is not None])
+    reach = reach.transformed(fig.transFigure.inverted())
+    params = fig.subplotpars
+    stretched_top = params.top + upper - reach.y1
+    stretched_bottom = params.bottom + lower - reach.y0
+    # Labels drawn far outside a panel can make the stretch meaningless;
+    # keep tight_layout's result then.
+    if stretched_top - stretched_bottom > MIN_PANEL_HEIGHT:
+        fig.subplots_adjust(top=stretched_top, bottom=stretched_bottom)
 
 
 def _estimator_axis(ax: Axes) -> None:
@@ -834,7 +945,7 @@ def _cut_bars(
             row + offset,
             f"{length:.0f}",
             va="center",
-            fontsize=7.5,
+            fontsize=7.5 * TEXT_SCALE,
             color=TEXT_MUTED,
         )
 
@@ -896,7 +1007,7 @@ def _error_spread_panel(
                 f"5–95%: {_signed(low, 0)} to {_signed(high, 0)}",
                 ha="right",
                 va="center",
-                fontsize=7.5,
+                fontsize=7.5 * TEXT_SCALE,
                 color=TEXT_MUTED,
             )
         for side, beyond in ((-1, low < -reach), (1, high > reach)):
@@ -929,11 +1040,11 @@ def _marginal_panel(
         transform=ax.get_xaxis_transform(),
         ha="center",
         va="bottom",
-        fontsize=8,
+        fontsize=8 * TEXT_SCALE,
         color=TEXT_MUTED,
     )
     label_at = spread_labels(
-        [float(values.iloc[-1]) for values, *_ in lines], 0.16 * top
+        [float(values.iloc[-1]) for values, *_ in lines], 0.2 * top
     )
     for (values, colour, width, label), position in zip(
         lines, label_at, strict=True
@@ -952,7 +1063,7 @@ def _marginal_panel(
             label,
             color=colour,
             va="center",
-            fontsize=8.5,
+            fontsize=8.5 * TEXT_SCALE,
         )
     ax.set_xlim(sizes[0] - 0.1, sizes[-1] + 0.45)
     ax.set_ylim(0, None)
@@ -971,7 +1082,7 @@ def _group_panel(
         0,
         f"  {fleet:.1f}",
         va="center",
-        fontsize=8.5,
+        fontsize=8.5 * TEXT_SCALE,
     )
     for row, values in enumerate(segments, start=1):
         left = 0.0
@@ -992,7 +1103,7 @@ def _group_panel(
                     f"{value:.1f}",
                     ha="center",
                     va="center",
-                    fontsize=8,
+                    fontsize=8 * TEXT_SCALE,
                     color="white" if shade == GROUP_SHADES[-1] else TEXT,
                 )
             left += value
@@ -1002,7 +1113,7 @@ def _group_panel(
             row - 0.04,
             f"{left:.1f}",
             va="bottom",
-            fontsize=8.5,
+            fontsize=8.5 * TEXT_SCALE,
             zorder=4,
             bbox=box,
         )
@@ -1011,7 +1122,7 @@ def _group_panel(
             row + 0.02,
             f"{1 - left / fleet:.0%} below fleet effect",
             va="top",
-            fontsize=8,
+            fontsize=8 * TEXT_SCALE,
             color=TEXT_MUTED,
             zorder=4,
             bbox=box,
@@ -1026,7 +1137,7 @@ def _group_panel(
     )
     ax.set_yticks(np.arange(len(segments) + 1), [""] * (len(segments) + 1))
     ax.set_ylim(len(segments) + 0.6, -0.6)
-    ax.set_xlim(0, 1.3 * fleet)
+    ax.set_xlim(0, 1.45 * fleet)
     clean_axes(ax, "x")
 
 
@@ -1041,7 +1152,7 @@ def _group_row_labels(ax: Axes) -> None:
             transform=axis,
             ha="right",
             va="bottom",
-            fontsize=9,
+            fontsize=9 * TEXT_SCALE,
         )
         ax.text(
             -0.03,
@@ -1050,6 +1161,6 @@ def _group_row_labels(ax: Axes) -> None:
             transform=axis,
             ha="right",
             va="top",
-            fontsize=8.5,
+            fontsize=8.5 * TEXT_SCALE,
             color=TEXT_MUTED,
         )

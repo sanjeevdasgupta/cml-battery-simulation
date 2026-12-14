@@ -289,11 +289,11 @@ estimators:
   ml_counterfactual:
     # Estimators E2a (trees) and E2b (spline): price and wind and solar
     # curtailment learned from the load other generators meet, monotone
-    # in that load. Tree settings are moderate for about 2,000 hourly
-    # observations per period.
-    n_estimators: 200
-    learning_rate: 0.05
-    num_leaves: 15
+    # in that load. Tree settings chosen on separate replications
+    # (scripts/tune_estimators.py, run of 14 December 2026).
+    n_estimators: 500
+    learning_rate: 0.1
+    num_leaves: 31
     min_child_samples: 20
     # Moving-block bootstrap over whole days for the standard error.
     bootstrap_replications: 30
@@ -305,8 +305,10 @@ estimators:
     # Supply regimes (Sanchez Canales et al., 2025, arXiv:2511.23068):
     # contiguous periods of whole days, found by PELT segmentation on
     # how well one curve fits the price, each with its own load curve.
-    # At least a week each, so every regime has enough hours.
+    # At least a week each, so every regime has enough hours; two weeks
+    # for the spline, as chosen on the same separate replications.
     regime_min_days: 7
+    spline_regime_min_days: 14
   supply_stack:
     # Estimators E3a and E3b, adapted from Butters, Dorsey and
     # Gowrisankaran (2025, Econometrica 93(3), 891-927, Section 3.2):

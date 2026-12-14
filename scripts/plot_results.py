@@ -3,7 +3,7 @@
 Usage::
 
     uv run python scripts/plot_results.py RUN [--extensions-run RUN]
-        [--results FOLDER] [--out FOLDER]
+        [--bare] [--results FOLDER] [--out FOLDER]
 
 RUN is the prefix shared by the run's result files, such as
 ``2026-12-12_base``; ``--extensions-run`` names the prefix of the
@@ -13,7 +13,8 @@ deep-dive scenario (S6), its replications and the group-effect and
 fleet-scaling results; see ``batsim.evaluation.figures``. Also draws the
 schematic of price setting with and without batteries
 (``batsim.evaluation.schematic``), which does not depend on the results.
-Writes one PNG file per figure, named with the run's prefix.
+Writes one PNG file per figure, named with the run's prefix; with
+``--bare``, without headlines and footnotes, as used in the paper.
 """
 
 from __future__ import annotations
@@ -43,6 +44,11 @@ def main() -> None:
         "they come from a separate run (default: RUN)",
     )
     parser.add_argument(
+        "--bare",
+        action="store_true",
+        help="leave out headlines and footnotes, for the paper",
+    )
+    parser.add_argument(
         "--results",
         default=ROOT / "results",
         type=Path,
@@ -59,8 +65,8 @@ def main() -> None:
 
     results = load_results(args.results, args.run, args.extensions_run)
     paths = [
-        save_schematic(args.out, args.run),
-        *save_figures(results, args.out, args.run),
+        save_schematic(args.out, args.run, args.bare),
+        *save_figures(results, args.out, args.run, args.bare),
     ]
     for path in paths:
         logger.info("wrote %s", path)

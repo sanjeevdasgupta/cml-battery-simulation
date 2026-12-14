@@ -171,6 +171,26 @@ uv run python scripts/run_montecarlo.py --scenario S2 \
 This rewrites that replications file and its summary, and adds the
 update to its metadata.
 
+## Choosing the estimators' settings
+
+Settings that the source methods do not fix are chosen on replications
+the study does not use: for the load-based machine learning estimators
+(E2a, E2b), the size of the trees, the spline's knots and the shortest
+supply regime; for the learned supply stack (E3), the window each daily
+thermal curve is fitted on, its number of knots, and whether the hourly
+supply shock is kept as a shift in price or in capacity.
+
+```bash
+uv run python scripts/tune_estimators.py --workers 4
+```
+
+This simulates 20 replications per scenario, numbered from 1000 so that
+their seeds are never among the study's, applies every alternative to
+the same data, and ranks each estimator's alternatives by root mean
+squared error against the true effect in every scenario and outcome
+(see `batsim/evaluation/tuning.py`). It writes every estimate and the
+ranking to `results/`.
+
 ## Figures
 
 ```bash
@@ -188,9 +208,9 @@ replications and the results of
 `scripts/run_group_and_marginal.py --scenario S6`, which
 `--extensions-run` points to when it has its own prefix. The headlines
 state the findings of the runs of 12 and 13 December 2026; check them
-against any new run. Text is set in Calibri Light, to match the paper,
-where that font is installed; elsewhere matplotlib falls back to
-Carlito, which has the same letter widths, or DejaVu Sans.
+against any new run. Text is set in Times, to match the paper: Times
+New Roman where installed, else the STIX font that ships with
+matplotlib.
 
 ## Appendix tables
 
@@ -208,6 +228,29 @@ next to them holds the introductions, titles and notes. It needs the
 main study's summaries of all scenarios and the results of
 `scripts/run_group_and_marginal.py` for S0 and S6.
 
+## Paper
+
+The paper is written in Quarto (`paper/paper.qmd`, with its references
+in `paper/references.bib` and the APA citation style in
+`paper/apa.csl`) and rendered to `paper/paper.pdf`. It reads its
+figures from `results/figures/paper/`, drawn without headlines and
+footnotes because the paper's captions carry them:
+
+```bash
+uv run python scripts/plot_results.py 2026-12-12_base \
+    --extensions-run 2026-12-13_base --bare --out results/figures/paper
+```
+
+and builds Table A1 from `results/2026-12-12_base_realism.csv` (see
+`scripts/check_realism.py`). Rendering needs Quarto
+(<https://quarto.org>) with a LaTeX installation
+(`quarto install tinytex`) and the `paper` dependency group:
+
+```bash
+uv sync --group paper
+uv run --group paper quarto render paper/paper.qmd
+```
+
 ## Layout
 
 | Folder | Content |
@@ -217,4 +260,5 @@ main study's summaries of all scenarios and the results of
 | `tests/` | Unit and integration tests |
 | `scripts/` | Entry points: download and prepare data, calibrate, run the study |
 | `notebooks/` | Exploration and figures |
+| `paper/` | The paper: Quarto source, references and rendered PDF |
 | `data/`, `results/` | Data and results; only the processed hourly data are under version control |

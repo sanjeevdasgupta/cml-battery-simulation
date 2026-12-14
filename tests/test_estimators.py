@@ -185,6 +185,7 @@ FAST_BOOSTING = BoostingSettings(
     seed=1,
     spline_knots=9,
     regime_min_days=7,
+    spline_regime_min_days=7,
 )
 
 

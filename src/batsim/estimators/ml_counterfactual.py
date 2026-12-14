@@ -131,7 +131,9 @@ class BoostingSettings:
         Number of interior knots of the spline's load term, placed at
         quantiles of each regime's observed load.
     regime_min_days : int
-        Fewest days in a supply regime.
+        Fewest days in a supply regime of the trees (E2a).
+    spline_regime_min_days : int
+        Fewest days in a supply regime of the spline (E2b).
     """
 
     n_estimators: int
@@ -143,6 +145,7 @@ class BoostingSettings:
     seed: int
     spline_knots: int
     regime_min_days: int
+    spline_regime_min_days: int
 
 
 class MLCounterfactual:
@@ -203,7 +206,9 @@ class MLCounterfactual:
             data.price_aud_per_mwh,
             load,
             hours // HOURS_PER_DAY,
-            self.settings.regime_min_days,
+            self.settings.spline_regime_min_days
+            if self.model == SPLINE
+            else self.settings.regime_min_days,
         )
         # The regime is the last control; the model treats it as a
         # category, not a number.
